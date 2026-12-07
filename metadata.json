@@ -1,0 +1,6 @@
+{
+  "name": "LHSE Smart Document AI",
+  "description": "Enterprise AI-powered official document drafting, approval, digital signing, registry, and archive management system for Lao Holding State Enterprise (LHSE).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

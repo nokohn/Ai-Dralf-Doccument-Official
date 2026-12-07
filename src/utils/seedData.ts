@@ -1,0 +1,165 @@
+import { createTemplate, documentRepo } from '../repositories/DocumentRepository';
+import type { UserProfile } from '../types/document';
+
+export async function seedSampleLhseWorkspace(profile: UserProfile): Promise<void> {
+  const uid = profile.uid;
+  const ownerName = profile.displayName;
+  const prefix = Date.now().toString(36);
+
+  // 3 Official LHSE Templates
+  await Promise.all([
+    createTemplate({
+      id: `tpl_official_letter_${prefix}`,
+      nameLo: 'ໜັງສືທາງການ (LHSE ມາດຕະຖານ)',
+      nameEn: 'Official State Enterprise Letter',
+      docType: 'official_letter',
+      department: 'ຫ້ອງການບໍລິຫານ ແລະ ການເງິນ',
+      defaultRecipient: 'ທ່ານ ລັດຖະມົນຕີ ກະຊວງພະລັງງານ ແລະ ບໍ່ແຮ່',
+      descriptionLo: 'ແບບຟອມໜັງສືສະເໜີ ແລະ ແຈ້ງການທາງການຂອງ ລຖລ',
+      descriptionEn: 'Standard formal outward correspondence for ministries and joint-venture partners.',
+      structureHtml:
+        '<p><strong>ຮຽນ:</strong> ທ່ານ ຜູ້ອຳນວຍການໃຫຍ່ / ພາກສ່ວນກ່ຽວຂ້ອງ.</p><p><strong>ເລື່ອງ:</strong> ..................................................</p><p>ອີງຕາມ ກົດໝາຍວ່າດ້ວຍວິສາຫະກິດ ແລະ ພາລະບົດບາດຂອງ ບໍລິສັດ ລັດວິສາຫະກິດ ຖືຮຸ້ນລາວ (LHSE);</p><p>ບໍລິສັດ ລັດວິສາຫະກິດ ຖືຮຸ້ນລາວ ຂໍຖືເປັນກຽດລາຍງານ ແລະ ສະເໜີມາຍັງທ່ານ ເພື່ອພິຈາລະນາອະນຸມັດ...</p><p>ດັ່ງນັ້ນ, ຈຶ່ງຂໍນຳສະເໜີມາຍັງທ່ານ ເພື່ອພິຈາລະນາຕາມທາງຄວນ.</p>',
+      createdBy: uid,
+    }),
+    createTemplate({
+      id: `tpl_proposal_${prefix}`,
+      nameLo: 'ໃບສະເໜີໂຄງການ ແລະ ງົບປະມານ',
+      nameEn: 'Project & Budget Proposal',
+      docType: 'proposal',
+      department: 'ພະແນກການລົງທຶນ ແລະ ໂຄງການພະລັງງານ',
+      defaultRecipient: 'ຄະນະອຳນວຍການ LHSE',
+      descriptionLo: 'ໃຊ້ສຳລັບສະເໜີແຜນການລົງທຶນ, ການຈັດຊື້, ຫຼື ງົບປະມານປະຈຳປີ',
+      descriptionEn: 'Structured proposal template for capital expenditures and hydropower equity reviews.',
+      structureHtml:
+        '<h3>1. ຄວາມເປັນມາ ແລະ ຈຸດປະສົງ</h3><p>ເພື່ອຮັບປະກັນການຄຸ້ມຄອງຮຸ້ນສ່ວນໂຄງການພະລັງງານໄຟຟ້າໃຫ້ມີປະສິດທິຜົນ...</p><h3>2. ຂອບເຂດວຽກງານ ແລະ ງົບປະມານ</h3><p>ລາຍລະອຽດແຜນງານ ແລະ ງົບປະມານຄາດຄະເນ...</p><h3>3. ຂໍ້ສະເໜີພິຈາລະນາ</h3><p>ສະເໜີຄະນະອຳນວຍການພິຈາລະນາຮັບຮອງ...</p>',
+      createdBy: uid,
+    }),
+    createTemplate({
+      id: `tpl_memo_${prefix}`,
+      nameLo: 'ບົດບັນທຶກກອງປະຊຸມບໍລິຫານ',
+      nameEn: 'Executive Meeting Memorandum',
+      docType: 'memo',
+      department: 'ພະແນກກົດໝາຍ ແລະ ການກຳກັບດູແລ',
+      defaultRecipient: 'ບັນດາພະແນກພາຍໃນ LHSE',
+      descriptionLo: 'ບັນທຶກຜົນກອງປະຊຸມ, ມະຕິຕົກລົງ ແລະ ການມອບໝາຍໜ້າທີ່',
+      descriptionEn: 'Concise minutes and action-item tracking for internal management meetings.',
+      structureHtml:
+        '<p><strong>ວັນທີ ແລະ ສະຖານທີ່:</strong> ຫ້ອງປະຊຸມໃຫຍ່ LHSE, ນະຄອນຫຼວງວຽງຈັນ.</p><h3>ເນື້ອໃນຕົ້ນຕໍ</h3><ul><li>ວາລະທີ 1: ທົບທວນຜົນການດຳເນີນງານໄຕມາດ.</li><li>ວາລະທີ 2: ມອບໝາຍຄວາມຮັບຜິດຊອບໃຫ້ແຕ່ລະພະແນກ.</li></ul>',
+      createdBy: uid,
+    }),
+  ]);
+
+  // 4 Official LHSE Sample Documents (<= 10 docs total)
+  const samples = [
+    {
+      id: `doc_lhse_1_${prefix}`,
+      docNumber: `0104/ລຖລ`,
+      title: 'ໃບສະເໜີແຜນການລົງທຶນພະລັງງານສະອາດ ປະຈຳປີ 2026',
+      titleEn: 'FY2026 Clean Energy Equity Investment Proposal',
+      docType: 'proposal' as const,
+      language: 'lo' as const,
+      department: 'ພະແນກການລົງທຶນ ແລະ ໂຄງການພະລັງງານ',
+      recipient: 'ທ່ານ ຜູ້ອຳນວຍການໃຫຍ່ LHSE',
+      contentHtml:
+        '<p><strong>ຮຽນ:</strong> ທ່ານ ຜູ້ອຳນວຍການໃຫຍ່ ບໍລິສັດ ລັດວິສາຫະກິດ ຖືຮຸ້ນລາວ.</p><p><strong>ອີງຕາມ:</strong> ແຜນຍຸດທະສາດພັດທະນາພະລັງງານແຫ່ງຊາດ ໄລຍະ 2026–2030.</p><p>ພະແນກການລົງທຶນ ແລະ ໂຄງການພະລັງງານ ຂໍນຳສະເໜີບົດວິພາກເສດຖະກິດ-ເຕັກນິກ ສຳລັບການຖືຮຸ້ນໃນໂຄງການໄຟຟ້າພະລັງງານນ້ຳ ແລະ ພະລັງງານແສງຕາເວັນ ເພື່ອເພີ່ມລາຍຮັບແບບຍືນຍົງໃຫ້ແກ່ອົງກອນ.</p>',
+      summary: 'ສະເໜີແຜນການລົງທຶນ ແລະ ການວິເຄາະຜົນຕອບແທນທາງການເງິນສຳລັບໂຄງການພະລັງງານສະອາດ ປະຈຳປີ 2026.',
+      status: 'draft' as const,
+      priority: 'urgent' as const,
+      ownerId: uid,
+      ownerName,
+      reviewerId: '',
+      reviewerName: '',
+      approverId: '',
+      approverName: '',
+      signatureHash: '',
+      signedAt: '',
+      registryCode: '',
+      qrVerifyToken: '',
+      tags: ['Energy', 'FY2026', 'Investment'],
+      aiAssisted: true,
+    },
+    {
+      id: `doc_lhse_2_${prefix}`,
+      docNumber: `0105/ລຖລ`,
+      title: 'ບົດບັນທຶກກອງປະຊຸມທົບທວນກົດລະບຽບການກຳກັບດູແລອົງກອນ',
+      titleEn: 'Corporate Governance Policy Review Memorandum',
+      docType: 'memo' as const,
+      language: 'bilingual' as const,
+      department: 'ພະແນກກົດໝາຍ ແລະ ການກຳກັບດູແລ',
+      recipient: 'ບັນດາຫົວໜ້າພະແນກ ພາຍໃນ LHSE',
+      contentHtml:
+        '<p><strong>ຮຽນ:</strong> ຄະນະບໍລິຫານ ແລະ ຫົວໜ້າພະແນກທຸກພາກສ່ວນ.</p><p>ກອງປະຊຸມໄດ້ເປັນເອກະພາບປັບປຸງຂັ້ນຕອນການອະນຸມັດເອກະສານທາງການຜ່ານລະບົບດິຈິຕອນ LHSE Smart Document AI ເພື່ອຫຼຸດໄລຍະເວລາການລົງນາມ ແລະ ເພີ່ມຄວາມໂປ່ງໃສໃນການກວດສອບ.</p>',
+      summary: 'ສະຫຼຸບມະຕິກອງປະຊຸມກ່ຽວກັບການນຳໃຊ້ຂັ້ນຕອນອະນຸມັດເອກະສານດິຈິຕອນພາຍໃນ LHSE.',
+      status: 'draft' as const,
+      priority: 'normal' as const,
+      ownerId: uid,
+      ownerName,
+      reviewerId: '',
+      reviewerName: '',
+      approverId: '',
+      approverName: '',
+      signatureHash: '',
+      signedAt: '',
+      registryCode: '',
+      qrVerifyToken: '',
+      tags: ['Governance', 'Digitalization'],
+      aiAssisted: true,
+    },
+    {
+      id: `doc_lhse_3_${prefix}`,
+      docNumber: `0106/ລຖລ`,
+      title: 'Quarterly Joint-Venture Dividend & Technical Compliance Report',
+      titleEn: 'Quarterly Joint-Venture Dividend & Technical Compliance Report',
+      docType: 'report' as const,
+      language: 'en' as const,
+      department: 'ພະແນກກວດກາພາຍໃນ',
+      recipient: 'Board of Directors, Lao Holding State Enterprise',
+      contentHtml:
+        '<h3>Executive Overview</h3><p>All hydropower equity holdings maintained 99.2% grid availability during the reporting quarter. Dividend disbursements from partner SPVs remain on schedule in accordance with concession agreements.</p><h3>Key Recommendations</h3><ul><li>Finalize Q3 audit confirmations before 15/12/2026.</li><li>Digitize all signed concession addenda in LHSE Registry.</li></ul>',
+      summary: 'Quarterly performance and compliance summary across LHSE hydropower joint ventures.',
+      status: 'draft' as const,
+      priority: 'normal' as const,
+      ownerId: uid,
+      ownerName,
+      reviewerId: '',
+      reviewerName: '',
+      approverId: '',
+      approverName: '',
+      signatureHash: '',
+      signedAt: '',
+      registryCode: '',
+      qrVerifyToken: '',
+      tags: ['Compliance', 'Quarterly', 'Hydropower'],
+      aiAssisted: false,
+    },
+    {
+      id: `doc_lhse_4_${prefix}`,
+      docNumber: `0107/ລຖລ`,
+      title: 'ໜັງສືແຈ້ງການຍົກລະດັບຄວາມປອດໄພລະບົບຂໍ້ມູນຂ່າວສານ ປີ 2026',
+      titleEn: 'Information Security Upgrade Notice 2026',
+      docType: 'official_letter' as const,
+      language: 'lo' as const,
+      department: 'ພະແນກເຕັກໂນໂລຊີຂໍ້ມູນຂ່າວສານ',
+      recipient: 'ພະນັກງານ ແລະ ຜູ້ບໍລິຫານທຸກທ່ານ ພາຍໃນ LHSE',
+      contentHtml:
+        '<p><strong>ຮຽນ:</strong> ພະນັກງານ ແລະ ຄະນະບໍລິຫານ LHSE ທຸກທ່ານ.</p><p>ພະແນກໄອທີ ຂໍແຈ້ງມາຍັງທຸກພາກສ່ວນຊາບວ່າ ນັບແຕ່ວັນທີ 01/12/2026 ເປັນຕົ້ນໄປ ທຸກເອກະສານທາງການຕ້ອງຜ່ານການຢັ້ງຢືນດ້ວຍລະຫັດ QR ແລະ ລາຍເຊັນດິຈິຕອນ.</p>',
+      summary: 'ແຈ້ງການກ່ຽວກັບມາດຕະການຄວາມປອດໄພຂໍ້ມູນ ແລະ ການນຳໃຊ້ລະຫັດ QR ກວດສອບເອກະສານ.',
+      status: 'draft' as const,
+      priority: 'confidential' as const,
+      ownerId: uid,
+      ownerName,
+      reviewerId: '',
+      reviewerName: '',
+      approverId: '',
+      approverName: '',
+      signatureHash: '',
+      signedAt: '',
+      registryCode: '',
+      qrVerifyToken: '',
+      tags: ['Security', 'IT', 'Notice'],
+      aiAssisted: true,
+    },
+  ];
+
+  await Promise.all(samples.map((docItem) => documentRepo.createDocument(docItem)));
+}

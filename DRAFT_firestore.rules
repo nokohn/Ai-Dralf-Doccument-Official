@@ -1,0 +1,517 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'nokohn@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function hasUserProfile() {
+      return isVerified() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isPrivilegedReviewer() {
+      return isAdmin() || (hasUserProfile() && getUserRole() in ['reviewer', 'executive', 'admin']);
+    }
+
+    function isExecutive() {
+      return isAdmin() || (hasUserProfile() && getUserRole() in ['executive', 'admin']);
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role', 'department', 'position',
+          'preferredLanguage', 'themeMode', 'accentColor', 'photoUrl',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'department', 'position',
+          'preferredLanguage', 'themeMode', 'accentColor', 'photoUrl',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 256
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['staff', 'reviewer', 'executive', 'admin']
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && data.position is string && data.position.size() >= 1 && data.position.size() <= 120
+        && data.preferredLanguage in ['lo', 'en']
+        && data.themeMode in ['light', 'dark']
+        && data.accentColor is string && data.accentColor.size() >= 4 && data.accentColor.size() <= 20
+        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectoryEntry(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'department', 'position', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'department', 'position', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['staff', 'reviewer', 'executive', 'admin']
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && data.position is string && data.position.size() >= 1 && data.position.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTagsList(tags) {
+      return tags is list
+        && tags.size() <= 10
+        && (tags.size() == 0 || (tags[0] is string && tags[0].size() <= 40));
+    }
+
+    function isValidOfficialDocument(data) {
+      return data.keys().hasAll([
+          'id', 'docNumber', 'title', 'titleEn', 'docType', 'language',
+          'department', 'recipient', 'contentHtml', 'summary', 'status',
+          'priority', 'ownerId', 'ownerName', 'reviewerId', 'reviewerName',
+          'approverId', 'approverName', 'signatureHash', 'signedAt',
+          'registryCode', 'qrVerifyToken', 'tags', 'aiAssisted',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'docNumber', 'title', 'titleEn', 'docType', 'language',
+          'department', 'recipient', 'contentHtml', 'summary', 'status',
+          'priority', 'ownerId', 'ownerName', 'reviewerId', 'reviewerName',
+          'approverId', 'approverName', 'signatureHash', 'signedAt',
+          'registryCode', 'qrVerifyToken', 'tags', 'aiAssisted',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && data.titleEn is string && data.titleEn.size() <= 300
+        && data.docType in ['official_letter', 'proposal', 'memo', 'decision', 'report', 'contract']
+        && data.language in ['lo', 'en', 'bilingual']
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && data.recipient is string && data.recipient.size() <= 250
+        && data.contentHtml is string && data.contentHtml.size() >= 1 && data.contentHtml.size() <= 120000
+        && data.summary is string && data.summary.size() <= 2000
+        && data.status in ['draft', 'pending_review', 'pending_approval', 'approved', 'rejected', 'registered', 'archived']
+        && data.priority in ['normal', 'urgent', 'confidential']
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
+        && data.reviewerId is string && data.reviewerId.size() <= 128
+        && data.reviewerName is string && data.reviewerName.size() <= 120
+        && data.approverId is string && data.approverId.size() <= 128
+        && data.approverName is string && data.approverName.size() <= 120
+        && data.signatureHash is string && data.signatureHash.size() <= 256
+        && data.signedAt is string && data.signedAt.size() <= 64
+        && data.registryCode is string && data.registryCode.size() <= 64
+        && data.qrVerifyToken is string && data.qrVerifyToken.size() <= 128
+        && isValidTagsList(data.tags)
+        && data.aiAssisted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'documentId', 'action', 'actorId', 'actorName',
+          'fromStatus', 'toStatus', 'comment', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'documentId', 'action', 'actorId', 'actorName',
+          'fromStatus', 'toStatus', 'comment', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.documentId)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 64
+        && isValidId(data.actorId)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.fromStatus is string && data.fromStatus.size() <= 40
+        && data.toStatus is string && data.toStatus.size() <= 40
+        && data.comment is string && data.comment.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAttachment(data) {
+      return data.keys().hasAll([
+          'id', 'documentId', 'fileName', 'mimeType', 'fileSize',
+          'checksum', 'uploadedBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'documentId', 'fileName', 'mimeType', 'fileSize',
+          'checksum', 'uploadedBy', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.documentId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 26214400
+        && data.checksum is string && data.checksum.size() >= 8 && data.checksum.size() <= 128
+        && isValidId(data.uploadedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTemplate(data) {
+      return data.keys().hasAll([
+          'id', 'nameLo', 'nameEn', 'docType', 'department', 'defaultRecipient',
+          'structureHtml', 'descriptionLo', 'descriptionEn', 'createdBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'nameLo', 'nameEn', 'docType', 'department', 'defaultRecipient',
+          'structureHtml', 'descriptionLo', 'descriptionEn', 'createdBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.nameLo is string && data.nameLo.size() >= 1 && data.nameLo.size() <= 200
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 200
+        && data.docType in ['official_letter', 'proposal', 'memo', 'decision', 'report', 'contract']
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && data.defaultRecipient is string && data.defaultRecipient.size() <= 250
+        && data.structureHtml is string && data.structureHtml.size() >= 1 && data.structureHtml.size() <= 50000
+        && data.descriptionLo is string && data.descriptionLo.size() <= 500
+        && data.descriptionEn is string && data.descriptionEn.size() <= 500
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'id', 'recipientId', 'documentId', 'docTitle', 'type',
+          'messageLo', 'messageEn', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'recipientId', 'documentId', 'docTitle', 'type',
+          'messageLo', 'messageEn', 'read', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.recipientId)
+        && isValidId(data.documentId)
+        && data.docTitle is string && data.docTitle.size() >= 1 && data.docTitle.size() <= 300
+        && data.type in ['review_requested', 'approval_requested', 'approved', 'rejected', 'registered']
+        && data.messageLo is string && data.messageLo.size() >= 1 && data.messageLo.size() <= 500
+        && data.messageEn is string && data.messageEn.size() >= 1 && data.messageEn.size() <= 500
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOrgSettings(data) {
+      return data.keys().hasAll([
+          'id', 'defaultAiModel', 'defaultLanguage', 'docNumberPrefix',
+          'fiscalYear', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'defaultAiModel', 'defaultLanguage', 'docNumberPrefix',
+          'fiscalYear', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.defaultAiModel is string && data.defaultAiModel.size() >= 1 && data.defaultAiModel.size() <= 64
+        && data.defaultLanguage in ['lo', 'en']
+        && data.docNumberPrefix is string && data.docNumberPrefix.size() >= 1 && data.docNumberPrefix.size() <= 24
+        && data.fiscalYear is string && data.fiscalYear.size() >= 4 && data.fiscalYear.size() <= 16
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /admins/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && request.auth.uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'staff' || isBootstrappedAdmin());
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'department', 'position',
+              'preferredLanguage', 'themeMode', 'accentColor', 'photoUrl', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /userDirectory/{userId} {
+      allow get: if isVerified() && isValidId(userId);
+      allow list: if isVerified() && resource.data.uid is string;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidDirectoryEntry(incoming())
+        && incoming().uid == userId
+        && (request.auth.uid == userId || isAdmin())
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'staff' || isBootstrappedAdmin() || isAdmin());
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidDirectoryEntry(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'department', 'position', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /documents/{documentId} {
+      function canReadDocData(data) {
+        return data.ownerId == request.auth.uid
+          || data.reviewerId == request.auth.uid
+          || data.approverId == request.auth.uid
+          || data.status in ['approved', 'registered', 'archived']
+          || isPrivilegedReviewer();
+      }
+
+      allow get: if isVerified() && isValidId(documentId) && canReadDocData(existing());
+      allow list: if isVerified() && canReadDocData(resource.data);
+
+      allow create: if isVerified()
+        && isValidId(documentId)
+        && isValidOfficialDocument(incoming())
+        && incoming().id == documentId
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'draft'
+        && incoming().signatureHash == ''
+        && incoming().registryCode == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(documentId)
+        && isValidOfficialDocument(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'archived' || isAdmin())
+        && (
+          isAdmin()
+          || (
+            // Action 1: Owner edits draft or rejected document
+            existing().ownerId == request.auth.uid
+            && existing().status in ['draft', 'rejected']
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'titleEn', 'docType', 'language', 'department',
+              'recipient', 'contentHtml', 'summary', 'priority', 'tags',
+              'aiAssisted', 'updatedAt'
+            ])
+          )
+          || (
+            // Action 2: Owner submits draft/rejected document for review or approval
+            existing().ownerId == request.auth.uid
+            && existing().status in ['draft', 'rejected']
+            && incoming().status in ['pending_review', 'pending_approval']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'reviewerId', 'reviewerName', 'approverId', 'approverName', 'updatedAt'
+            ])
+          )
+          || (
+            // Action 3: Reviewer advances to executive approval or returns for revision
+            (existing().reviewerId == request.auth.uid || isPrivilegedReviewer())
+            && existing().status == 'pending_review'
+            && incoming().status in ['pending_approval', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'reviewerId', 'reviewerName', 'approverId', 'approverName', 'updatedAt'
+            ])
+          )
+          || (
+            // Action 4: Executive approves with digital signature or rejects
+            (existing().approverId == request.auth.uid || isExecutive())
+            && existing().status == 'pending_approval'
+            && incoming().status in ['approved', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'approverId', 'approverName', 'signatureHash', 'signedAt', 'qrVerifyToken', 'updatedAt'
+            ])
+          )
+          || (
+            // Action 5: Registry officer registers approved document or archives registered document
+            isPrivilegedReviewer()
+            && existing().status in ['approved', 'registered']
+            && incoming().status in ['registered', 'archived']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'registryCode', 'qrVerifyToken', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(documentId)
+        && (isAdmin() || (existing().ownerId == request.auth.uid && existing().status == 'draft'));
+
+      match /auditLogs/{logId} {
+        allow get: if isVerified()
+          && isValidId(documentId)
+          && isValidId(logId)
+          && exists(/databases/$(database)/documents/documents/$(documentId))
+          && canReadDocData(get(/databases/$(database)/documents/documents/$(documentId)).data);
+        allow list: if isVerified()
+          && exists(/databases/$(database)/documents/documents/$(documentId))
+          && canReadDocData(get(/databases/$(database)/documents/documents/$(documentId)).data)
+          && resource.data.documentId == documentId;
+        allow create: if isVerified()
+          && isValidId(documentId)
+          && isValidId(logId)
+          && isValidAuditLog(incoming())
+          && incoming().id == logId
+          && incoming().documentId == documentId
+          && incoming().actorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/documents/$(documentId));
+        allow update, delete: if false;
+      }
+
+      match /attachments/{attachmentId} {
+        allow get: if isVerified()
+          && isValidId(documentId)
+          && isValidId(attachmentId)
+          && exists(/databases/$(database)/documents/documents/$(documentId))
+          && canReadDocData(get(/databases/$(database)/documents/documents/$(documentId)).data);
+        allow list: if isVerified()
+          && exists(/databases/$(database)/documents/documents/$(documentId))
+          && canReadDocData(get(/databases/$(database)/documents/documents/$(documentId)).data)
+          && resource.data.documentId == documentId;
+        allow create: if isVerified()
+          && isValidId(documentId)
+          && isValidId(attachmentId)
+          && isValidAttachment(incoming())
+          && incoming().id == attachmentId
+          && incoming().documentId == documentId
+          && incoming().uploadedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/documents/$(documentId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isVerified()
+          && isValidId(documentId)
+          && isValidId(attachmentId)
+          && (isAdmin() || existing().uploadedBy == request.auth.uid);
+      }
+    }
+
+    match /templates/{templateId} {
+      allow get: if isVerified() && isValidId(templateId);
+      allow list: if isVerified() && resource.data.docType is string;
+      allow create: if isVerified()
+        && isValidId(templateId)
+        && isValidTemplate(incoming())
+        && incoming().id == templateId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(templateId)
+        && isValidTemplate(incoming())
+        && (isAdmin() || existing().createdBy == request.auth.uid)
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nameLo', 'nameEn', 'docType', 'department', 'defaultRecipient',
+          'structureHtml', 'descriptionLo', 'descriptionEn', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(templateId)
+        && (isAdmin() || existing().createdBy == request.auth.uid);
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isVerified()
+        && isValidId(notificationId)
+        && (existing().recipientId == request.auth.uid || isAdmin());
+      allow list: if isVerified()
+        && (resource.data.recipientId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/documents/$(incoming().documentId));
+      allow update: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && (existing().recipientId == request.auth.uid || isAdmin())
+        && incoming().recipientId == existing().recipientId
+        && incoming().documentId == existing().documentId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isVerified()
+        && isValidId(notificationId)
+        && (existing().recipientId == request.auth.uid || isAdmin());
+    }
+
+    match /orgSettings/{settingId} {
+      allow get: if isVerified() && isValidId(settingId);
+      allow list: if isVerified() && resource.data.defaultLanguage in ['lo', 'en'];
+      allow create, update: if isAdmin()
+        && isValidId(settingId)
+        && isValidOrgSettings(incoming())
+        && incoming().id == settingId
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+  }
+}

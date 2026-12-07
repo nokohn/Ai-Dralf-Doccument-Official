@@ -1,0 +1,127 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --accent-primary: #087C60;
+  --accent-dark: #075E48;
+  --accent-light: #E0F4EB;
+  --surface-bg: #F4F7F5;
+  --surface-card: #FFFFFF;
+  --text-primary: #1F2937;
+  --text-secondary: #6B7280;
+}
+
+.dark {
+  --surface-bg: #111827;
+  --surface-card: #1F2937;
+  --text-primary: #F3F4F6;
+  --text-secondary: #9CA3AF;
+}
+
+html {
+  font-family: 'Noto Sans Lao', 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  scroll-behavior: smooth;
+}
+
+html[lang="en"] {
+  font-family: 'Plus Jakarta Sans', 'Inter', 'Noto Sans Lao', system-ui, sans-serif;
+}
+
+.font-official-doc {
+  font-family: 'Phetsarath', 'Noto Serif Lao', 'Noto Sans Lao', serif;
+}
+
+.font-tabular {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tiptap Editor Clean Enterprise Styling */
+.tiptap {
+  outline: none;
+  min-height: 320px;
+  line-height: 1.75;
+}
+
+.tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: #9CA3AF;
+  pointer-events: none;
+  height: 0;
+}
+
+.tiptap h3 {
+  font-size: 1.125rem;
+  font-weight: 700;
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.tiptap ul {
+  list-style-type: disc;
+  padding-left: 1.5rem;
+  margin: 0.5rem 0;
+}
+
+.tiptap ol {
+  list-style-type: decimal;
+  padding-left: 1.5rem;
+  margin: 0.5rem 0;
+}
+
+.tiptap table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.75rem 0;
+}
+
+.tiptap th,
+.tiptap td {
+  border: 1px solid #D1D5DB;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+
+/* Official A4 Preview & Print Rules */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  #lhse-a4-print-area,
+  #lhse-a4-print-area * {
+    visibility: visible;
+  }
+
+  #lhse-a4-print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 210mm;
+    min-height: 297mm;
+    margin: 0;
+    padding: 18mm 20mm;
+    box-shadow: none !important;
+    border: none !important;
+    background: #FFFFFF !important;
+    color: #111827 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
