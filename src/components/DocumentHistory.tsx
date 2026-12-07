@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   Archive,
+  Ban,
   CheckCircle2,
+  FileCheck2,
   FilePenLine,
   FilePlus2,
   Hash,
@@ -19,6 +21,7 @@ import type { DocumentAuditLog, DocumentStatus } from '../types/document';
 
 interface DocumentHistoryProps {
   documentId: string;
+  maxHeightClassName?: string;
 }
 
 type HistoryFilter = 'all' | 'edits' | 'approvals';
@@ -64,7 +67,10 @@ function isEditAction(action: string): boolean {
   );
 }
 
-export function DocumentHistory({ documentId }: DocumentHistoryProps) {
+export function DocumentHistory({
+  documentId,
+  maxHeightClassName = 'max-h-[520px] overflow-y-auto pr-1',
+}: DocumentHistoryProps) {
   const { user, authReady } = useAuth();
   const { language, t } = useTheme();
   const [logs, setLogs] = useState<DocumentAuditLog[]>([]);
@@ -78,7 +84,7 @@ export function DocumentHistory({ documentId }: DocumentHistoryProps) {
     const logsQuery = query(
       collection(db, 'documents', documentId, 'auditLogs'),
       where('documentId', '==', documentId),
-      limit(50)
+      limit(60)
     );
 
     const unsubscribe = onSnapshot(
@@ -135,7 +141,10 @@ export function DocumentHistory({ documentId }: DocumentHistoryProps) {
           labelLo: 'ປັບປຸງເນື້ອໃນດ້ວຍ AI',
           labelEn: 'AI Content Refinement',
         };
+      case 'SUBMIT_DOCUMENT':
       case 'SUBMIT_REVIEW':
+      case 'RESUBMIT_REVIEW':
+      case 'START_REVIEW':
         return {
           icon: Send,
           tone: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
@@ -152,16 +161,33 @@ export function DocumentHistory({ documentId }: DocumentHistoryProps) {
       case 'RETURN_REVISION':
         return {
           icon: RotateCcw,
-          tone: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
+          tone: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
           labelLo: 'ສົ່ງກັບແກ້ໄຂ',
           labelEn: 'Returned for Revision',
         };
+      case 'REJECT_DOCUMENT':
+        return {
+          icon: Ban,
+          tone: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
+          labelLo: 'ປະຕິເສດເອກະສານ',
+          labelEn: 'Document Rejected',
+        };
+      case 'APPROVE_DOCUMENT':
+      case 'ROUTE_SIGNATURE':
+      case 'REQUEST_SIGNATURE':
+        return {
+          icon: CheckCircle2,
+          tone: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+          labelLo: 'ອະນຸມັດເອກະສານ',
+          labelEn: 'Document Approved',
+        };
+      case 'SIGN_INTEGRITY_PROOF':
       case 'APPROVE_AND_SIGN':
         return {
           icon: ShieldCheck,
           tone: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
-          labelLo: 'ອະນຸມັດ ແລະ ລົງລາຍເຊັນດິຈິຕອນ',
-          labelEn: 'Approved & Digitally Signed',
+          labelLo: 'ຢັ້ງຢືນລາຍເຊັນ HMAC ແລ້ວ',
+          labelEn: 'HMAC Integrity Proof Signed',
         };
       case 'ASSIGN_REGISTRY':
         return {
@@ -170,12 +196,26 @@ export function DocumentHistory({ documentId }: DocumentHistoryProps) {
           labelLo: 'ລົງທະບຽນເລກທີທາງການ',
           labelEn: 'Assigned Official Registry',
         };
+      case 'ISSUE_DOCUMENT':
+        return {
+          icon: FileCheck2,
+          tone: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+          labelLo: 'ອອກເອກະສານທາງການ & QR',
+          labelEn: 'Document Officially Issued',
+        };
       case 'ARCHIVE_RECORD':
         return {
           icon: Archive,
           tone: 'bg-slate-100 text-slate-700 dark:bg-gray-800 dark:text-gray-300',
           labelLo: 'ເກັບມ້ຽນສຳເນົາຖາວອນ',
           labelEn: 'Archived Record',
+        };
+      case 'REVOKE_DOCUMENT':
+        return {
+          icon: Ban,
+          tone: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
+          labelLo: 'ຍົກເລີກເອກະສານ',
+          labelEn: 'Document Revoked',
         };
       default:
         return {
@@ -207,7 +247,6 @@ export function DocumentHistory({ documentId }: DocumentHistoryProps) {
         </span>
       </div>
 
-      {/* Interactive Filter Tabs */}
       <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F4F7F5] dark:bg-gray-800/80">
         {(
           [
@@ -244,7 +283,7 @@ export function DocumentHistory({ documentId }: DocumentHistoryProps) {
             : 'No recorded history events in this filter yet.'}
         </p>
       ) : (
-        <ol className="relative space-y-4">
+        <ol className={`relative space-y-4 ${maxHeightClassName}`}>
           {filteredLogs.map((log, index) => {
             const meta = getEventMeta(log.action);
             const Icon = meta.icon;
@@ -253,7 +292,6 @@ export function DocumentHistory({ documentId }: DocumentHistoryProps) {
 
             return (
               <li key={log.id} className="relative flex gap-3">
-                {/* Vertical connector line */}
                 {!isLast && (
                   <span
                     aria-hidden="true"

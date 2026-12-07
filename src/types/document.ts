@@ -1,29 +1,34 @@
+export type { DocumentType, DocumentCategory, DocumentTypeDefinition } from '../config/documentTypes';
+export type { DocumentStatus, WorkflowTransitionRule } from '../config/workflowMatrix';
+
+import type { DocumentType } from '../config/documentTypes';
+import type { DocumentStatus } from '../config/workflowMatrix';
+
 export type UserRole = 'staff' | 'reviewer' | 'executive' | 'admin';
 
 export type AppLanguage = 'lo' | 'en';
 
 export type ThemeMode = 'light' | 'dark';
 
-export type DocumentType =
-  | 'official_letter'
-  | 'proposal'
-  | 'memo'
-  | 'decision'
-  | 'report'
-  | 'contract';
-
 export type DocumentLanguage = 'lo' | 'en' | 'bilingual';
 
-export type DocumentStatus =
-  | 'draft'
-  | 'pending_review'
-  | 'pending_approval'
-  | 'approved'
-  | 'rejected'
-  | 'registered'
-  | 'archived';
-
 export type DocumentPriority = 'normal' | 'urgent' | 'confidential';
+
+export type IntegrityProofType = 'HMAC-SHA256-INTEGRITY-PROOF';
+
+export interface A4MarginConfig {
+  topMm: number;
+  rightMm: number;
+  bottomMm: number;
+  leftMm: number;
+}
+
+export const DEFAULT_A4_MARGINS: A4MarginConfig = {
+  topMm: 25,
+  rightMm: 20,
+  bottomMm: 30,
+  leftMm: 20,
+};
 
 export interface UserProfile {
   uid: string;
@@ -31,11 +36,13 @@ export interface UserProfile {
   displayName: string;
   role: UserRole;
   department: string;
+  departmentId?: string;
   position: string;
   preferredLanguage: AppLanguage;
   themeMode: ThemeMode;
   accentColor: string;
   photoUrl: string;
+  active?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -45,7 +52,9 @@ export interface UserDirectoryEntry {
   displayName: string;
   role: UserRole;
   department: string;
+  departmentId?: string;
   position: string;
+  active?: boolean;
   updatedAt?: unknown;
 }
 
@@ -57,7 +66,9 @@ export interface OfficialDocument {
   docType: DocumentType;
   language: DocumentLanguage;
   department: string;
+  departmentId?: string;
   recipient: string;
+  references?: string;
   contentHtml: string;
   summary: string;
   status: DocumentStatus;
@@ -69,9 +80,21 @@ export interface OfficialDocument {
   approverId: string;
   approverName: string;
   signatureHash: string;
+  integrityProofType?: IntegrityProofType | '';
   signedAt: string;
+  signedByUid?: string;
+  signedByName?: string;
+  signingConsentAt?: string;
   registryCode: string;
   qrVerifyToken: string;
+  issuedAt?: string;
+  revokedAt?: string;
+  revocationReason?: string;
+  templateId?: string;
+  templateVersion?: number;
+  version?: number;
+  confidentialAiApproved?: boolean;
+  marginConfig?: A4MarginConfig;
   tags: string[];
   aiAssisted: boolean;
   createdAt?: unknown;
@@ -87,6 +110,7 @@ export interface DocumentAuditLog {
   fromStatus: string;
   toStatus: string;
   comment: string;
+  metadata?: Record<string, string | number | boolean>;
   createdAt?: unknown;
 }
 
@@ -101,6 +125,18 @@ export interface DocumentAttachment {
   createdAt?: unknown;
 }
 
+export interface DocumentRevision {
+  id: string;
+  documentId: string;
+  version: number;
+  title: string;
+  contentHtml: string;
+  savedByUid: string;
+  savedByName: string;
+  summary: string;
+  createdAt?: unknown;
+}
+
 export interface DocumentTemplate {
   id: string;
   nameLo: string;
@@ -111,17 +147,35 @@ export interface DocumentTemplate {
   structureHtml: string;
   descriptionLo: string;
   descriptionEn: string;
+  placeholders?: string[];
+  requiredFields?: string[];
+  version?: number;
+  published?: boolean;
+  archived?: boolean;
   createdBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export type NotificationEventType =
+  | 'review_requested'
+  | 'approval_requested'
+  | 'signature_requested'
+  | 'approved'
+  | 'signed'
+  | 'returned_for_revision'
+  | 'rejected'
+  | 'registered'
+  | 'issued'
+  | 'revoked';
 
 export interface NotificationItem {
   id: string;
   recipientId: string;
   documentId: string;
   docTitle: string;
-  type: 'review_requested' | 'approval_requested' | 'approved' | 'rejected' | 'registered';
+  type: NotificationEventType;
+  dedupeKey?: string;
   messageLo: string;
   messageEn: string;
   read: boolean;
@@ -130,21 +184,81 @@ export interface NotificationItem {
 
 export interface OrgSettings {
   id: string;
+  orgNameLo?: string;
+  orgNameEn?: string;
+  orgShortCode?: string;
   defaultAiModel: string;
   defaultLanguage: AppLanguage;
   docNumberPrefix: string;
+  docNumberFormat?: string;
   fiscalYear: string;
+  allowConfidentialAi?: boolean;
+  defaultMargins?: A4MarginConfig;
   updatedBy: string;
   updatedAt?: unknown;
 }
 
+export interface DepartmentRecord {
+  id: string;
+  code: string;
+  nameLo: string;
+  nameEn: string;
+  headUid?: string;
+  headName?: string;
+  active: boolean;
+  updatedAt?: unknown;
+}
+
+export interface DigitalStampRecord {
+  id: string;
+  nameLo: string;
+  nameEn: string;
+  departmentId: string;
+  stampTextLo: string;
+  stampTextEn: string;
+  colorHex: string;
+  active: boolean;
+  updatedBy: string;
+  updatedAt?: unknown;
+}
+
+export interface WorkflowConfigRecord {
+  id: string;
+  nameLo: string;
+  nameEn: string;
+  requireReviewerBeforeExecutive: boolean;
+  requireExecutiveConsentForProof: boolean;
+  autoAssignRegistryOnIssue: boolean;
+  allowSelfReview: boolean;
+  updatedBy: string;
+  updatedAt?: unknown;
+}
+
+export interface PublicVerificationRecord {
+  token: string;
+  docNumber: string;
+  registryCode: string;
+  issuingOrg: string;
+  department: string;
+  docType: DocumentType;
+  issueDate: string;
+  signedAt: string;
+  verificationStatus: 'valid' | 'revoked' | 'pending';
+  revocationStatus: 'active' | 'revoked';
+  revokedAt?: string;
+  revocationReason?: string;
+  integrityProofType: IntegrityProofType;
+  isConfidential: boolean;
+  updatedAt?: unknown;
+}
+
 export const LHSE_DEPARTMENTS = [
-  { id: 'exec', lo: 'ຫ້ອງການບໍລິຫານ ແລະ ການເງິນ', en: 'Administration & Finance Office' },
-  { id: 'invest', lo: 'ພະແນກການລົງທຶນ ແລະ ໂຄງການພະລັງງານ', en: 'Energy Investment & Projects Dept.' },
-  { id: 'legal', lo: 'ພະແນກກົດໝາຍ ແລະ ການກຳກັບດູແລ', en: 'Legal & Corporate Governance Dept.' },
-  { id: 'tech', lo: 'ພະແນກເຕັກນິກ ແລະ ວິສະວະກຳ', en: 'Technical & Engineering Dept.' },
-  { id: 'audit', lo: 'ພະແນກກວດກາພາຍໃນ', en: 'Internal Audit Dept.' },
-  { id: 'it', lo: 'ພະແນກເຕັກໂນໂລຊີຂໍ້ມູນຂ່າວສານ', en: 'Information Technology Dept.' },
+  { id: 'EXEC', lo: 'ຫ້ອງການບໍລິຫານ ແລະ ການເງິນ', en: 'Administration & Finance Office' },
+  { id: 'INV', lo: 'ພະແນກການລົງທຶນ ແລະ ໂຄງການພະລັງງານ', en: 'Energy Investment & Projects Dept.' },
+  { id: 'LEG', lo: 'ພະແນກກົດໝາຍ ແລະ ການກຳກັບດູແລ', en: 'Legal & Corporate Governance Dept.' },
+  { id: 'TEC', lo: 'ພະແນກເຕັກນິກ ແລະ ວິສະວະກຳ', en: 'Technical & Engineering Dept.' },
+  { id: 'AUD', lo: 'ພະແນກກວດກາພາຍໃນ', en: 'Internal Audit Dept.' },
+  { id: 'IT', lo: 'ພະແນກເຕັກໂນໂລຊີຂໍ້ມູນຂ່າວສານ', en: 'Information Technology Dept.' },
 ] as const;
 
 export const ACCENT_PRESETS = [

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { NextFunction, Request, Response } from 'express';
+import { getFirestoreDocRest } from './firestoreRest.ts';
 
 export interface AuthenticatedUser {
   uid: string;
@@ -14,6 +15,7 @@ declare global {
   namespace Express {
     interface Request {
       user?: AuthenticatedUser;
+      idToken?: string;
     }
   }
 }
@@ -24,6 +26,8 @@ interface CertCache {
 }
 
 let certCache: CertCache | null = null;
+
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'nokohn@gmail.com';
 
 function getFirebaseProjectId(): string {
   try {
@@ -47,7 +51,8 @@ async function getGooglePublicCerts(): Promise<Record<string, string>> {
   }
 
   const response = await fetch(
-    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
+    { signal: AbortSignal.timeout(8000) }
   );
   if (!response.ok) {
     throw new Error(`Failed to fetch Firebase public certificates (${response.status})`);
@@ -138,6 +143,18 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<Authentica
   };
 }
 
+export async function resolveUserRole(uid: string, email: string, idToken: string): Promise<'staff' | 'reviewer' | 'executive' | 'admin'> {
+  if (email === BOOTSTRAPPED_ADMIN_EMAIL) {
+    return 'admin';
+  }
+  const userDoc = await getFirestoreDocRest<{ role?: string }>(`users/${uid}`, idToken);
+  const role = userDoc?.data?.role;
+  if (role === 'admin' || role === 'executive' || role === 'reviewer' || role === 'staff') {
+    return role;
+  }
+  return 'staff';
+}
+
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -158,6 +175,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return;
     }
     req.user = user;
+    req.idToken = token;
     next();
   } catch (error) {
     res.status(401).json({
@@ -166,14 +184,21 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   }
 }
 
-export function requireBootstrappedAdmin(req: Request, res: Response, next: NextFunction): void {
-  if (!req.user) {
+export async function requireAdminRole(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (!req.user || !req.idToken) {
     res.status(401).json({ error: 'Authentication required' });
     return;
   }
-  if (req.user.email !== 'nokohn@gmail.com') {
-    res.status(403).json({ error: 'Administrator privileges required' });
-    return;
+  try {
+    const role = await resolveUserRole(req.user.uid, req.user.email, req.idToken);
+    if (role !== 'admin') {
+      res.status(403).json({ error: 'Administrator privileges required' });
+      return;
+    }
+    next();
+  } catch (error) {
+    res.status(403).json({
+      error: error instanceof Error ? error.message : 'Unable to verify administrator privileges',
+    });
   }
-  next();
 }

@@ -1,11 +1,22 @@
-import type { AppLanguage, DocumentStatus, DocumentType, DocumentPriority } from '../types/document';
+import { DOCUMENT_TYPES } from '../config/documentTypes';
+import type { AppLanguage, DocumentPriority, DocumentStatus, DocumentType } from '../types/document';
+
+const DOC_TYPES_LO = DOCUMENT_TYPES.reduce((acc, item) => {
+  acc[item.id] = item.nameLo;
+  return acc;
+}, {} as Record<DocumentType, string>);
+
+const DOC_TYPES_EN = DOCUMENT_TYPES.reduce((acc, item) => {
+  acc[item.id] = item.nameEn;
+  return acc;
+}, {} as Record<DocumentType, string>);
 
 export const TRANSLATIONS = {
   lo: {
     appName: 'LHSE Smart Document AI',
     orgFull: 'ບໍລິສັດ ລັດວິສາຫະກິດ ຖືຮຸ້ນລາວ (LHSE)',
     orgLocation: 'ນະຄອນຫຼວງວຽງຈັນ, ສປປ ລາວ',
-    tagline: 'ລະບົບຮ່າງ ແລະ ຄຸ້ມຄອງເອກະສານທາງການອັດສະລິຍະດ້ວຍ Gemini AI',
+    tagline: 'ລະບົບຮ່າງ ແລະ ຄຸ້ມຄອງເອກະສານທາງການອັດສະລິຍະດ້ວຍ Gemini AI V2.0',
     nav: {
       home: 'ໜ້າຫຼັກ',
       documents: 'ເອກະສານ',
@@ -13,6 +24,10 @@ export const TRANSLATIONS = {
       approvals: 'ອະນຸມັດ',
       registry: 'ທະບຽນເລກທີ',
       templates: 'ແບບຟອມ',
+      archive: 'ຄັງເກັບມ້ຽນ',
+      reports: 'ລາຍງານ & ສະຖິຕິ',
+      notifications: 'ການແຈ້ງເຕືອນ',
+      admin: 'ບໍລິຫານລະບົບ',
       profile: 'ໂປຣໄຟລ໌',
       settings: 'ຕັ້ງຄ່າ',
     },
@@ -22,11 +37,14 @@ export const TRANSLATIONS = {
       saveDraft: 'ບັນທຶກສະບັບຮ່າງ',
       submitReview: 'ສົ່ງກວດສອບ',
       forwardApproval: 'ສົ່ງຂໍອະນຸມັດ',
-      approveSign: 'ອະນຸມັດ ແລະ ລົງລາຍເຊັນດິຈິຕອນ',
+      approveSign: 'ຢັ້ງຢືນ & ລົງລາຍເຊັນ HMAC',
       reject: 'ສົ່ງກັບແກ້ໄຂ',
       registerDoc: 'ລົງທະບຽນເລກທີທາງການ',
+      issueDoc: 'ອອກເອກະສານ & ເປີດໃຊ້ QR',
       archiveDoc: 'ເກັບມ້ຽນສຳເນົາ',
+      revokeDoc: 'ຍົກເລີກເອກະສານ',
       exportDocx: 'ສົ່ງອອກ DOCX',
+      exportCsv: 'ສົ່ງອອກ CSV',
       printPdf: 'ພິມ / PDF (A4)',
       deleteDraft: 'ລຶບສະບັບຮ່າງ',
       signInGoogle: 'ເຂົ້າສູ່ລະບົບດ້ວຍ Google (ອົງກອນ)',
@@ -38,12 +56,13 @@ export const TRANSLATIONS = {
       save: 'ບັນທຶກ',
       previewA4: 'ເບິ່ງຕົວຢ່າງ A4',
       editMode: 'ໂໝດແກ້ໄຂ',
+      markAllRead: 'ໝາຍວ່າອ່ານແລ້ວທັງໝົດ',
     },
     dashboard: {
-      welcome: 'ຍິນດີຕ້ອນຮັບສູ່ລະບົບຄຸ້ມຄອງເອກະສານ LHSE',
+      welcome: 'ຍິນດີຕ້ອນຮັບສູ່ລະບົບຄຸ້ມຄອງເອກະສານ LHSE V2.0',
       totalDocs: 'ເອກະສານທັງໝົດ',
-      pendingApproval: 'ລໍຖ້າອະນຸມັດ',
-      registeredDocs: 'ລົງທະບຽນແລ້ວ',
+      pendingApproval: 'ລໍຖ້າດຳເນີນການ',
+      registeredDocs: 'ລົງທະບຽນ / ອອກແລ້ວ',
       aiDrafted: 'ຮ່າງດ້ວຍ Gemini AI',
       recentDocs: 'ເອກະສານລ່າສຸດ',
       monthlyTrend: 'ສະຖິຕິເອກະສານປະຈຳເດືອນ',
@@ -51,22 +70,21 @@ export const TRANSLATIONS = {
       noDocs: 'ຍັງບໍ່ມີເອກະສານໃນລະບົບ',
       noDocsHint: 'ເລີ່ມຕົ້ນສ້າງເອກະສານໃໝ່ດ້ວຍ AI ຫຼື ໂຫຼດແບບຟອມຕົວຢ່າງຂອງ LHSE.',
     },
-    docTypes: {
-      official_letter: 'ໜັງສືທາງການ',
-      proposal: 'ໃບສະເໜີ',
-      memo: 'ບົດບັນທຶກ',
-      decision: 'ຂໍ້ຕົກລົງ',
-      report: 'ບົດລາຍງານ',
-      contract: 'ສັນຍາ / ຂໍ້ຜູກພັນ',
-    } as Record<DocumentType, string>,
+    docTypes: DOC_TYPES_LO,
     statuses: {
       draft: 'ສະບັບຮ່າງ',
+      submitted: 'ຍື່ນສະເໜີແລ້ວ',
       pending_review: 'ລໍຖ້າກວດສອບ',
       pending_approval: 'ລໍຖ້າອະນຸມັດ',
+      returned_for_revision: 'ສົ່ງກັບແກ້ໄຂ',
+      rejected: 'ຖືກປະຕິເສດ',
       approved: 'ອະນຸມັດແລ້ວ',
-      rejected: 'ສົ່ງກັບແກ້ໄຂ',
-      registered: 'ລົງທະບຽນແລ້ວ',
+      pending_signature: 'ລໍຖ້າລົງນາມ',
+      signed: 'ລົງນາມຢັ້ງຢືນ HMAC ແລ້ວ',
+      registered: 'ລົງທະບຽນເລກທີແລ້ວ',
+      issued: 'ອອກເອກະສານທາງການແລ້ວ',
       archived: 'ເກັບມ້ຽນຖາວອນ',
+      revoked: 'ຖືກຍົກເລີກແລ້ວ',
     } as Record<DocumentStatus, string>,
     priorities: {
       normal: 'ປົກກະຕິ',
@@ -74,21 +92,24 @@ export const TRANSLATIONS = {
       confidential: 'ລັບ',
     } as Record<DocumentPriority, string>,
     aiStudio: {
-      title: 'Gemini AI Drafting Studio',
-      subtitle: 'ປ້ອນໃຈຄວາມສຳຄັນ ເພື່ອໃຫ້ AI ຮ່າງເອກະສານທາງການຕາມມາດຕະຖານ ສປປ ລາວ',
+      title: 'Gemini AI Drafting Studio V2',
+      subtitle: 'ປ້ອນໃຈຄວາມສຳຄັນ ເພື່ອໃຫ້ AI ຮ່າງເອກະສານທາງການ 21 ປະເພດ ຕາມມາດຕະຖານ ສປປ ລາວ',
       subjectLabel: 'ເລື່ອງ / ຫົວຂໍ້ເອກະສານ',
       recipientLabel: 'ຮຽນ (ຜູ້ຮັບ)',
       departmentLabel: 'ພະແນກຮັບຜິດຊອບ',
-      keyPointsLabel: 'ເນື້ອໃນສຳຄັນ ແລະ ບ່ອນອີງ',
+      keyPointsLabel: 'ເນື້ອໃນສຳຄັນ ແລະ ຂໍ້ມູນອ້າງອີງ',
+      referencesLabel: 'ເອກະສານອ້າງອີງ / ກົດໝາຍ (ຖ້າມີ)',
       toneLabel: 'ລະດັບພາສາ',
       langLabel: 'ພາສາເອກະສານ',
       generateBtn: 'ສ້າງເນື້ອໃນດ້ວຍ AI',
       generating: 'ກຳລັງຮ່າງເອກະສານດ້ວຍ Gemini...',
       polishFormal: 'ປັບສຳນວນທາງການ',
+      fixSpellingLao: 'ກວດຕົວສະກົດລາວ',
       shorten: 'ຫຍໍ້ໃຫ້ກະທັດຮັດ',
       expand: 'ຂະຫຍາຍລາຍລະອຽດ',
       translateEn: 'ແປເປັນພາສາອັງກິດ',
       translateLo: 'ແປເປັນພາສາລາວ',
+      bilingualParallel: 'ສ້າງສະບັບ 2 ພາສາ',
       summarize: 'ສະຫຼຸບສັງລວມ',
       complianceCheck: 'ກວດສອບຄວາມຄົບຖ້ວນ',
     },
@@ -108,7 +129,7 @@ export const TRANSLATIONS = {
     appName: 'LHSE Smart Document AI',
     orgFull: 'Lao Holding State Enterprise (LHSE)',
     orgLocation: 'Vientiane Capital, Lao PDR',
-    tagline: 'Enterprise AI-Powered Official Document Drafting & Management System',
+    tagline: 'Enterprise AI-Powered Official Document Drafting & Management System V2.0',
     nav: {
       home: 'Home',
       documents: 'Documents',
@@ -116,6 +137,10 @@ export const TRANSLATIONS = {
       approvals: 'Approvals',
       registry: 'Registry',
       templates: 'Templates',
+      archive: 'Archive',
+      reports: 'Reports',
+      notifications: 'Notifications',
+      admin: 'Administration',
       profile: 'Profile',
       settings: 'Settings',
     },
@@ -125,11 +150,14 @@ export const TRANSLATIONS = {
       saveDraft: 'Save Draft',
       submitReview: 'Submit for Review',
       forwardApproval: 'Forward to Executive',
-      approveSign: 'Approve & Digital Sign',
+      approveSign: 'Sign Integrity Proof',
       reject: 'Return for Revision',
       registerDoc: 'Assign Registry Number',
+      issueDoc: 'Issue & Activate QR',
       archiveDoc: 'Archive Record',
+      revokeDoc: 'Revoke Document',
       exportDocx: 'Export DOCX',
+      exportCsv: 'Export CSV',
       printPdf: 'Print / PDF (A4)',
       deleteDraft: 'Delete Draft',
       signInGoogle: 'Sign in with Google (Enterprise)',
@@ -141,12 +169,13 @@ export const TRANSLATIONS = {
       save: 'Save',
       previewA4: 'A4 Preview',
       editMode: 'Editor Mode',
+      markAllRead: 'Mark All Read',
     },
     dashboard: {
-      welcome: 'Welcome to LHSE Document Workspace',
+      welcome: 'Welcome to LHSE Document Workspace V2.0',
       totalDocs: 'Total Documents',
-      pendingApproval: 'Pending Approval',
-      registeredDocs: 'Registered Official',
+      pendingApproval: 'In Workflow',
+      registeredDocs: 'Registered / Issued',
       aiDrafted: 'Gemini AI Assisted',
       recentDocs: 'Recent Documents',
       monthlyTrend: 'Monthly Document Throughput',
@@ -154,22 +183,21 @@ export const TRANSLATIONS = {
       noDocs: 'No documents in workspace yet',
       noDocsHint: 'Create a new document with Gemini AI or load standard LHSE templates to get started.',
     },
-    docTypes: {
-      official_letter: 'Official Letter',
-      proposal: 'Proposal',
-      memo: 'Memorandum',
-      decision: 'Decision',
-      report: 'Report',
-      contract: 'Agreement',
-    } as Record<DocumentType, string>,
+    docTypes: DOC_TYPES_EN,
     statuses: {
       draft: 'Draft',
+      submitted: 'Submitted',
       pending_review: 'Pending Review',
       pending_approval: 'Pending Approval',
+      returned_for_revision: 'Returned for Revision',
+      rejected: 'Rejected',
       approved: 'Approved',
-      rejected: 'Returned',
+      pending_signature: 'Pending Signature',
+      signed: 'Signed (HMAC Proof)',
       registered: 'Registered',
+      issued: 'Issued',
       archived: 'Archived',
+      revoked: 'Revoked',
     } as Record<DocumentStatus, string>,
     priorities: {
       normal: 'Normal',
@@ -177,21 +205,24 @@ export const TRANSLATIONS = {
       confidential: 'Confidential',
     } as Record<DocumentPriority, string>,
     aiStudio: {
-      title: 'Gemini AI Drafting Studio',
-      subtitle: 'Provide key context and let Gemini draft structured Lao PDR official documents',
+      title: 'Gemini AI Drafting Studio V2',
+      subtitle: 'Draft across 21 official Lao PDR document types with anti-fabrication guardrails',
       subjectLabel: 'Document Subject / Title',
       recipientLabel: 'Recipient (To)',
       departmentLabel: 'Issuing Department',
-      keyPointsLabel: 'Key Points & Legal / Policy References',
+      keyPointsLabel: 'Key Points & Core Details',
+      referencesLabel: 'Legal / Policy References (Optional)',
       toneLabel: 'Protocol Tone',
       langLabel: 'Document Language',
       generateBtn: 'Generate Draft with AI',
       generating: 'Drafting official document...',
       polishFormal: 'Polish Official Tone',
+      fixSpellingLao: 'Fix Lao Spelling',
       shorten: 'Condense Brief',
       expand: 'Expand Clauses',
       translateEn: 'Translate to English',
       translateLo: 'Translate to Lao',
+      bilingualParallel: 'Generate Bilingual',
       summarize: 'Executive Summary',
       complianceCheck: 'Compliance Check',
     },
@@ -224,7 +255,12 @@ export function formatDateVientiane(input?: unknown): string {
   }
 
   let dateObj: Date;
-  if (typeof input === 'object' && input !== null && 'toDate' in input && typeof (input as { toDate: () => Date }).toDate === 'function') {
+  if (
+    typeof input === 'object' &&
+    input !== null &&
+    'toDate' in input &&
+    typeof (input as { toDate: () => Date }).toDate === 'function'
+  ) {
     dateObj = (input as { toDate: () => Date }).toDate();
   } else if (input instanceof Date) {
     dateObj = input;

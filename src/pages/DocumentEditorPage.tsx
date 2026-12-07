@@ -1,36 +1,59 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { doc, onSnapshot } from 'firebase/firestore';
+import DOMPurify from 'dompurify';
 import {
+  AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   Download,
   Eye,
   FilePenLine,
-  Hash,
+  History,
+  Lock,
+  PanelRightClose,
+  PanelRightOpen,
   Paperclip,
   Printer,
-  RotateCcw,
   Save,
-  Send,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { A4DocumentPreview } from '../components/A4DocumentPreview';
 import { DocumentHistory } from '../components/DocumentHistory';
 import { RichTextEditor } from '../components/RichTextEditor';
+import { DOCUMENT_TYPES, validateDocumentRequiredFields } from '../config/documentTypes';
+import {
+  getAvailableTransitions,
+  isEditableStatus,
+  isImmutableStatus,
+  type DocumentStatus,
+} from '../config/workflowMatrix';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
-  createNotification,
   documentRepo,
   listUserDirectory,
+  mapStatusToNotificationType,
 } from '../repositories/DocumentRepository';
-import { requestAiRefine, requestSignHash, type RefineAction } from '../services/aiClient';
 import {
+  requestAiRefine,
+  requestRegisterDocument,
+  requestRevokeDocument,
+  requestSignHash,
+  type RefineAction,
+} from '../services/aiClient';
+import {
+  DEFAULT_A4_MARGINS,
   LHSE_DEPARTMENTS,
   type DocumentAttachment,
   type DocumentLanguage,
   type DocumentPriority,
+  type DocumentRevision,
   type DocumentType,
   type OfficialDocument,
   type UserDirectoryEntry,
@@ -46,12 +69,14 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const { profile } = useAuth();
+  const { user, profile, authReady } = useAuth();
   const { language, t } = useTheme();
 
   const isNew = !id || id === 'new';
-  const templateState = location.state as {
+  const navState = location.state as {
     template?: {
+      id?: string;
+      version?: number;
       docType: DocumentType;
       department: string;
       defaultRecipient: string;
@@ -59,42 +84,74 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
       nameLo: string;
       nameEn: string;
     };
+    missingFieldsWarnings?: string[];
   } | null;
 
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
+  const [sidePanelOpen, setSidePanelOpen] = useState(true);
+  const [sidePanelTab, setSidePanelTab] = useState<'workflow' | 'history'>('workflow');
   const [complianceNotes, setComplianceNotes] = useState<string[]>([]);
+  const [aiWarnings, setAiWarnings] = useState<string[]>(navState?.missingFieldsWarnings || []);
+  const [autosaveStatus, setAutosaveStatus] = useState('');
+  const dirtyRef = useRef(false);
+  const sidePanelRef = useRef<HTMLDivElement>(null);
 
-  const [docData, setDocData] = useState<OfficialDocument>(() => ({
-    id: isNew ? `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}` : id || '',
-    docNumber: `${String(Math.floor(100 + Math.random() * 899))}/ລຖລ`,
-    title: templateState?.template?.nameLo || '',
-    titleEn: templateState?.template?.nameEn || '',
-    docType: templateState?.template?.docType || 'official_letter',
-    language: 'lo',
-    department: templateState?.template?.department || profile?.department || LHSE_DEPARTMENTS[0].lo,
-    recipient: templateState?.template?.defaultRecipient || '',
-    contentHtml: templateState?.template?.structureHtml || '<p></p>',
-    summary: '',
-    status: 'draft',
-    priority: 'normal',
-    ownerId: profile?.uid || '',
-    ownerName: profile?.displayName || '',
-    reviewerId: '',
-    reviewerName: '',
-    approverId: '',
-    approverName: '',
-    signatureHash: '',
-    signedAt: '',
-    registryCode: '',
-    qrVerifyToken: '',
-    tags: [],
-    aiAssisted: false,
-  }));
+  // Pending AI Suggestion Diff State (never silently overwrite)
+  const [pendingAiSuggestion, setPendingAiSuggestion] = useState<{
+    action: RefineAction;
+    originalHtml: string;
+    suggestedHtml: string;
+    summary?: string;
+    complianceNotes?: string[];
+  } | null>(null);
+
+  const [docData, setDocData] = useState<OfficialDocument>(() => {
+    const year = new Date().getFullYear();
+    const deptCode =
+      LHSE_DEPARTMENTS.find(
+        (d) => d.lo === (navState?.template?.department || profile?.department)
+      )?.id || 'GEN';
+    return {
+      id: isNew ? `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}` : id || '',
+      docNumber: `DRAFT-${deptCode}-${year}-${String(Math.floor(1000 + Math.random() * 8999))}`,
+      title: navState?.template?.nameLo || '',
+      titleEn: navState?.template?.nameEn || '',
+      docType: navState?.template?.docType || 'official_letter',
+      language: 'lo',
+      department: navState?.template?.department || profile?.department || LHSE_DEPARTMENTS[0].lo,
+      departmentId: deptCode,
+      recipient: navState?.template?.defaultRecipient || '',
+      references: '',
+      contentHtml: navState?.template?.structureHtml || '<p></p>',
+      summary: '',
+      status: 'draft',
+      priority: 'normal',
+      confidentialAiApproved: false,
+      marginConfig: DEFAULT_A4_MARGINS,
+      templateId: navState?.template?.id,
+      templateVersion: navState?.template?.version || 1,
+      version: 1,
+      ownerId: profile?.uid || '',
+      ownerName: profile?.displayName || '',
+      reviewerId: '',
+      reviewerName: '',
+      approverId: '',
+      approverName: '',
+      signatureHash: '',
+      integrityProofType: '',
+      signedAt: '',
+      registryCode: '',
+      qrVerifyToken: '',
+      tags: [],
+      aiAssisted: false,
+    };
+  });
 
   const [attachments, setAttachments] = useState<DocumentAttachment[]>([]);
+  const [revisions, setRevisions] = useState<DocumentRevision[]>([]);
   const [directory, setDirectory] = useState<UserDirectoryEntry[]>([]);
   const [selectedReviewerId, setSelectedReviewerId] = useState('');
   const [selectedApproverId, setSelectedApproverId] = useState('');
@@ -117,12 +174,21 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             if (active) navigate('/documents');
             return;
           }
-          const files = await documentRepo.listAttachments(id);
+          const [files, revs] = await Promise.all([
+            documentRepo.listAttachments(id),
+            documentRepo.listRevisions(id).catch(() => []),
+          ]);
           if (active) {
-            setDocData(loaded);
+            dirtyRef.current = false;
+            setDocData({
+              ...loaded,
+              marginConfig: loaded.marginConfig || DEFAULT_A4_MARGINS,
+              version: loaded.version || 1,
+            });
             setSelectedReviewerId(loaded.reviewerId || '');
             setSelectedApproverId(loaded.approverId || '');
             setAttachments(files);
+            setRevisions(revs);
           }
         }
       } catch (err) {
@@ -137,20 +203,130 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
     };
   }, [id, isNew, navigate]);
 
+  // Real-time Firestore listener so edits, approvals, and status changes stay live alongside DocumentHistory
+  useEffect(() => {
+    if (!authReady || !user || isNew || !id) return;
+    const docPath = `documents/${id}`;
+    const unsubscribe = onSnapshot(
+      doc(db, 'documents', id),
+      (snap) => {
+        if (!snap.exists()) return;
+        const remote = snap.data() as OfficialDocument;
+        setDocData((prev) => {
+          const base = {
+            ...prev,
+            status: remote.status,
+            version: remote.version || 1,
+            docNumber: remote.docNumber || prev.docNumber,
+            registryCode: remote.registryCode ?? prev.registryCode,
+            qrVerifyToken: remote.qrVerifyToken ?? prev.qrVerifyToken,
+            reviewerId: remote.reviewerId ?? prev.reviewerId,
+            reviewerName: remote.reviewerName ?? prev.reviewerName,
+            approverId: remote.approverId ?? prev.approverId,
+            approverName: remote.approverName ?? prev.approverName,
+            signatureHash: remote.signatureHash ?? prev.signatureHash,
+            integrityProofType: remote.integrityProofType ?? prev.integrityProofType,
+            signedAt: remote.signedAt ?? prev.signedAt,
+            signedByUid: remote.signedByUid ?? prev.signedByUid,
+            signedByName: remote.signedByName ?? prev.signedByName,
+            signingConsentAt: remote.signingConsentAt ?? prev.signingConsentAt,
+            issuedAt: remote.issuedAt ?? prev.issuedAt,
+            revokedAt: remote.revokedAt ?? prev.revokedAt,
+            revocationReason: remote.revocationReason ?? prev.revocationReason,
+            updatedAt: remote.updatedAt,
+          };
+          if (dirtyRef.current) {
+            return base;
+          }
+          return {
+            ...base,
+            title: remote.title,
+            titleEn: remote.titleEn,
+            docType: remote.docType,
+            language: remote.language,
+            department: remote.department,
+            departmentId: remote.departmentId,
+            recipient: remote.recipient,
+            references: remote.references,
+            contentHtml: remote.contentHtml,
+            summary: remote.summary,
+            priority: remote.priority,
+            confidentialAiApproved: remote.confidentialAiApproved,
+            marginConfig: remote.marginConfig || DEFAULT_A4_MARGINS,
+            tags: remote.tags,
+            aiAssisted: remote.aiAssisted,
+          };
+        });
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, docPath);
+      }
+    );
+    return unsubscribe;
+  }, [authReady, user, isNew, id]);
+
+  const isLocked = !isNew && isImmutableStatus(docData.status);
   const canEditContent =
-    (isNew || docData.status === 'draft' || docData.status === 'rejected') &&
+    !isLocked &&
+    (isNew || isEditableStatus(docData.status)) &&
     (!profile || docData.ownerId === profile.uid || profile.role === 'admin' || isNew);
 
-  const isPrivilegedReviewer =
-    profile?.role === 'reviewer' || profile?.role === 'executive' || profile?.role === 'admin';
-  const isExecutive = profile?.role === 'executive' || profile?.role === 'admin';
+  // Local draft autosave recovery buffer
+  useEffect(() => {
+    if (!canEditContent || !docData.id) return;
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          `lhse_autosave_${docData.id}`,
+          JSON.stringify({
+            title: docData.title,
+            contentHtml: docData.contentHtml,
+            savedAt: new Date().toISOString(),
+          })
+        );
+        setAutosaveStatus(
+          language === 'lo' ? 'ບັນທຶກສຳຮອງອັດຕະໂນມັດແລ້ວ' : 'Local backup synced'
+        );
+      } catch {
+        // ignore storage quota
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [docData.id, docData.title, docData.contentHtml, canEditContent, language]);
+
+  const missingFields = useMemo(
+    () =>
+      validateDocumentRequiredFields({
+        docType: docData.docType,
+        title: docData.title,
+        department: docData.department,
+        recipient: docData.recipient,
+        contentHtml: docData.contentHtml,
+        references: docData.references,
+      }),
+    [docData]
+  );
+
+  const availableTransitions = useMemo(() => {
+    if (!profile || isNew) return [];
+    return getAvailableTransitions({
+      status: docData.status,
+      actorUid: profile.uid,
+      actorRole: profile.role,
+      docOwnerId: docData.ownerId,
+      assignedReviewerId: docData.reviewerId,
+      assignedApproverId: docData.approverId,
+    });
+  }, [profile, isNew, docData]);
 
   const handleSave = async () => {
-    if (!profile) return;
+    if (!profile || isLocked) return;
     if (!docData.title.trim()) {
       await showErrorAlert(
         language === 'lo' ? 'ກະລຸນາປ້ອນຫົວຂໍ້' : 'Title Required',
-        language === 'lo' ? 'ກະລຸນາປ້ອນເລື່ອງເອກະສານກ່ອນບັນທຶກ' : 'Please enter a document subject before saving.'
+        language === 'lo'
+          ? 'ກະລຸນາປ້ອນເລື່ອງເອກະສານກ່ອນບັນທຶກ'
+          : 'Please enter a document subject before saving.'
       );
       return;
     }
@@ -163,11 +339,12 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
           ownerId: profile.uid,
           ownerName: profile.displayName,
         });
+        dirtyRef.current = false;
         await onRefresh();
         await showSuccessToast(language === 'lo' ? 'ບັນທຶກສຳເລັດ' : 'Draft saved');
         navigate(`/documents/${docData.id}`, { replace: true });
       } else {
-        await documentRepo.updateDraftContent(
+        const nextVersion = await documentRepo.updateDraftContent(
           docData.id,
           {
             title: docData.title,
@@ -175,10 +352,14 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             docType: docData.docType,
             language: docData.language,
             department: docData.department,
+            departmentId: docData.departmentId,
             recipient: docData.recipient,
+            references: docData.references,
             contentHtml: docData.contentHtml,
             summary: docData.summary,
             priority: docData.priority,
+            confidentialAiApproved: docData.confidentialAiApproved,
+            marginConfig: docData.marginConfig,
             tags: docData.tags,
             aiAssisted: docData.aiAssisted,
           },
@@ -186,12 +367,17 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             actorId: profile.uid,
             actorName: profile.displayName,
             currentStatus: docData.status,
+            expectedVersion: docData.version || 1,
             action: docData.aiAssisted ? 'AI_REFINE' : 'EDIT_CONTENT',
             comment: `${docData.title}`,
           }
         );
+        const revs = await documentRepo.listRevisions(docData.id).catch(() => []);
+        dirtyRef.current = false;
+        setRevisions(revs);
+        setDocData((prev) => ({ ...prev, version: nextVersion }));
         await onRefresh();
-        await showSuccessToast(language === 'lo' ? 'ອັບເດດສະບັບຮ່າງແລ້ວ' : 'Draft updated');
+        await showSuccessToast(language === 'lo' ? 'ອັບເດດສະບັບຮ່າງແລ້ວ' : `Saved v${nextVersion}`);
       }
     } catch (error) {
       await showErrorAlert('Save Failed', error instanceof Error ? error.message : 'Unable to save document.');
@@ -208,23 +394,46 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
       );
       return;
     }
+    if (docData.priority === 'confidential' && !docData.confidentialAiApproved) {
+      await showErrorAlert(
+        language === 'lo' ? 'ຕ້ອງຢືນຢັນສິດເອກະສານລັບ' : 'Confidential Authorization Required',
+        language === 'lo'
+          ? 'ກະລຸນາເປີດໃຊ້ການຢືນຢັນສິດ AI ສຳລັບເອກະສານລັບຢູ່ດ້ານເທິງກ່ອນ.'
+          : 'Enable organizational confidential AI authorization in metadata before invoking Gemini.'
+      );
+      return;
+    }
+
     setAiLoading(true);
     try {
       const result = await requestAiRefine({
         action,
         contentHtml: docData.contentHtml,
         language: docData.language,
+        docType: docData.docType,
+        documentId: isNew ? undefined : docData.id,
+        confidentialAiApproved: docData.confidentialAiApproved,
       });
-      setDocData((prev) => ({
-        ...prev,
-        contentHtml: action === 'summarize' ? prev.contentHtml : result.contentHtml,
-        summary: result.summary || prev.summary,
-        aiAssisted: true,
-      }));
-      if (result.complianceNotes && result.complianceNotes.length > 0) {
-        setComplianceNotes(result.complianceNotes);
+
+      if (result.missingFieldsWarnings && result.missingFieldsWarnings.length > 0) {
+        setAiWarnings(result.missingFieldsWarnings);
       }
-      await showSuccessToast(language === 'lo' ? 'AI ປະມວນຜົນສຳເລັດ' : 'AI refinement complete');
+
+      if (action === 'summarize' || action === 'compliance_check') {
+        setDocData((prev) => ({ ...prev, summary: result.summary || prev.summary }));
+        if (result.complianceNotes && result.complianceNotes.length > 0) {
+          setComplianceNotes(result.complianceNotes);
+        }
+        await showSuccessToast(language === 'lo' ? 'ກວດສອບສຳເລັດ' : 'Analysis complete');
+      } else {
+        setPendingAiSuggestion({
+          action,
+          originalHtml: docData.contentHtml,
+          suggestedHtml: result.contentHtml,
+          summary: result.summary,
+          complianceNotes: result.complianceNotes,
+        });
+      }
     } catch (error) {
       await showErrorAlert('AI Error', error instanceof Error ? error.message : 'AI refinement failed');
     } finally {
@@ -232,29 +441,53 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
     }
   };
 
-  const handleWorkflowTransition = async (
-    nextStatus: OfficialDocument['status'],
-    actionName: string,
-    requiresComment = false
-  ) => {
+  const acceptAiSuggestion = () => {
+    if (!pendingAiSuggestion) return;
+    dirtyRef.current = true;
+    setDocData((prev) => ({
+      ...prev,
+      contentHtml: pendingAiSuggestion.suggestedHtml,
+      summary: pendingAiSuggestion.summary || prev.summary,
+      aiAssisted: true,
+    }));
+    if (pendingAiSuggestion.complianceNotes?.length) {
+      setComplianceNotes(pendingAiSuggestion.complianceNotes);
+    }
+    setPendingAiSuggestion(null);
+    void showSuccessToast(language === 'lo' ? 'ນຳໃຊ້ຄຳແນະນຳ AI ແລ້ວ' : 'AI suggestion applied');
+  };
+
+  const handleTransition = async (rule: (typeof availableTransitions)[number]) => {
     if (!profile || isNew) return;
+    const nextStatus = rule.to;
 
     let comment = '';
-    if (requiresComment) {
+    if (rule.requiresComment) {
       const input = await showCommentPrompt({
-        title: t.actions.reject,
-        inputLabel: language === 'lo' ? 'ເຫດຜົນການສົ່ງກັບແກ້ໄຂ' : 'Revision Feedback',
-        placeholder: language === 'lo' ? 'ລະບຸສິ່ງທີ່ຕ້ອງແກ້ໄຂ...' : 'Specify required revisions...',
-        confirmText: t.actions.reject,
+        title: language === 'lo' ? rule.labelLo : rule.labelEn,
+        inputLabel: language === 'lo' ? 'ລະບຸເຫດຜົນ / ໝາຍເຫດ' : 'Reason / Comment',
+        placeholder: language === 'lo' ? 'ປ້ອນລາຍລະອຽດ...' : 'Enter required details...',
+        confirmText: language === 'lo' ? 'ຢືນຢັນ' : 'Confirm',
         cancelText: t.actions.cancel,
         required: true,
       });
       if (input === null) return;
       comment = input;
+    } else if (nextStatus === 'signed') {
+      const confirmed = await showConfirmDialog({
+        title: language === 'lo' ? 'ຢືນຢັນການລົງລາຍເຊັນ HMAC' : 'Confirm HMAC Integrity Proof Signing',
+        text:
+          language === 'lo'
+            ? 'ທ່ານຍິນຍອມຢັ້ງຢືນເນື້ອໃນສະບັບນີ້ດ້ວຍ HMAC-SHA256 Integrity Proof (ໝາຍເຫດ: ນີ້ແມ່ນລະຫັດຢັ້ງຢືນຄວາມຖືກຕ້ອງພາຍໃນ, ບໍ່ແມ່ນໃບຢັ້ງຢືນ PKI ທາງກົດໝາຍ). ຫຼັງລົງນາມແລ້ວເນື້ອໃນຈະຖືກລັອກ.'
+            : 'By confirming, you consent to sign an HMAC-SHA256 Integrity Proof over the stored document version (not a qualified PKI legal certificate). Content becomes locked once signed.',
+        confirmText: language === 'lo' ? 'ຍິນຍອມ & ລົງນາມ' : 'I Consent & Sign Proof',
+        cancelText: t.actions.cancel,
+      });
+      if (!confirmed) return;
     } else {
       const confirmed = await showConfirmDialog({
-        title: t.statuses[nextStatus],
-        text: `${docData.title}`,
+        title: language === 'lo' ? rule.labelLo : rule.labelEn,
+        text: docData.title,
         confirmText: language === 'lo' ? 'ຢືນຢັນ' : 'Confirm',
         cancelText: t.actions.cancel,
       });
@@ -263,81 +496,85 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
 
     setSaving(true);
     try {
-      const reviewerEntry = directory.find((u) => u.uid === selectedReviewerId);
-      const approverEntry = directory.find((u) => u.uid === selectedApproverId);
-
-      const patch: Partial<OfficialDocument> & { status: OfficialDocument['status'] } = {
-        status: nextStatus,
-      };
-
-      if (nextStatus === 'pending_review') {
-        patch.reviewerId = reviewerEntry?.uid || profile.uid;
-        patch.reviewerName = reviewerEntry?.displayName || profile.displayName;
-        patch.approverId = approverEntry?.uid || '';
-        patch.approverName = approverEntry?.displayName || '';
-      } else if (nextStatus === 'pending_approval') {
-        patch.reviewerId = docData.reviewerId || profile.uid;
-        patch.reviewerName = docData.reviewerName || profile.displayName;
-        patch.approverId = approverEntry?.uid || profile.uid;
-        patch.approverName = approverEntry?.displayName || profile.displayName;
-      } else if (nextStatus === 'approved') {
-        const signResult = await requestSignHash({
+      if (nextStatus === 'signed') {
+        await requestSignHash({
           documentId: docData.id,
-          docNumber: docData.docNumber,
-          title: docData.title,
-          contentHtml: docData.contentHtml,
+          consentConfirmed: true,
+          expectedVersion: docData.version || 1,
         });
-        patch.approverId = profile.uid;
-        patch.approverName = profile.displayName;
-        patch.signatureHash = signResult.signatureHash;
-        patch.signedAt = signResult.signedAt;
-        patch.qrVerifyToken = signResult.qrVerifyToken;
-      } else if (nextStatus === 'registered') {
-        const year = new Date().getFullYear();
-        const code = `LHSE-${year}-${String(Math.floor(1000 + Math.random() * 8999))}`;
-        patch.registryCode = code;
-        patch.qrVerifyToken = docData.qrVerifyToken || `LHSE-REG-${code}`;
-      }
-
-      const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      await documentRepo.transitionStatus(docData.id, patch, {
-        id: logId,
-        documentId: docData.id,
-        action: actionName,
-        actorId: profile.uid,
-        actorName: profile.displayName,
-        fromStatus: docData.status,
-        toStatus: nextStatus,
-        comment: comment || `${actionName} -> ${nextStatus}`,
-      });
-
-      const targetRecipient =
-        nextStatus === 'pending_review'
-          ? patch.reviewerId
-          : nextStatus === 'pending_approval'
-          ? patch.approverId
-          : docData.ownerId;
-
-      if (targetRecipient && targetRecipient !== profile.uid) {
-        await createNotification({
-          id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          recipientId: targetRecipient,
+      } else if (nextStatus === 'registered' || nextStatus === 'issued') {
+        await requestRegisterDocument({
           documentId: docData.id,
-          docTitle: docData.title,
-          type:
-            nextStatus === 'pending_review'
-              ? 'review_requested'
-              : nextStatus === 'pending_approval'
-              ? 'approval_requested'
-              : nextStatus === 'approved'
-              ? 'approved'
-              : nextStatus === 'rejected'
-              ? 'rejected'
-              : 'registered',
-          messageLo: `ເອກະສານ "${docData.title}" ປ່ຽນສະຖານະເປັນ ${t.statuses[nextStatus]}`,
-          messageEn: `Document "${docData.title}" moved to ${t.statuses[nextStatus]}`,
-          read: false,
+          issueImmediately: nextStatus === 'issued',
+          expectedVersion: docData.version || 1,
         });
+      } else if (nextStatus === 'revoked') {
+        await requestRevokeDocument({
+          documentId: docData.id,
+          reason: comment,
+          expectedVersion: docData.version || 1,
+        });
+      } else {
+        const reviewerEntry = directory.find((u) => u.uid === selectedReviewerId);
+        const approverEntry = directory.find((u) => u.uid === selectedApproverId);
+        const patch: Partial<OfficialDocument> & { status: DocumentStatus } = {
+          status: nextStatus,
+        };
+
+        if (nextStatus === 'pending_review' || nextStatus === 'submitted') {
+          patch.reviewerId = reviewerEntry?.uid || docData.reviewerId || profile.uid;
+          patch.reviewerName = reviewerEntry?.displayName || docData.reviewerName || profile.displayName;
+          patch.approverId = approverEntry?.uid || docData.approverId || '';
+          patch.approverName = approverEntry?.displayName || docData.approverName || '';
+        } else if (nextStatus === 'pending_approval') {
+          patch.reviewerId = docData.reviewerId || profile.uid;
+          patch.reviewerName = docData.reviewerName || profile.displayName;
+          patch.approverId = approverEntry?.uid || docData.approverId || profile.uid;
+          patch.approverName = approverEntry?.displayName || docData.approverName || profile.displayName;
+        } else if (nextStatus === 'approved' || nextStatus === 'pending_signature') {
+          patch.approverId = approverEntry?.uid || profile.uid;
+          patch.approverName = approverEntry?.displayName || profile.displayName;
+        }
+
+        const targetRecipient =
+          nextStatus === 'pending_review'
+            ? patch.reviewerId
+            : nextStatus === 'pending_approval' || nextStatus === 'pending_signature'
+            ? patch.approverId
+            : docData.ownerId;
+
+        const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        await documentRepo.transitionStatus(
+          docData.id,
+          patch,
+          {
+            id: logId,
+            documentId: docData.id,
+            action: rule.action,
+            actorId: profile.uid,
+            actorName: profile.displayName,
+            fromStatus: docData.status,
+            toStatus: nextStatus,
+            comment: comment || `${rule.labelEn}`,
+          },
+          {
+            actorRole: profile.role,
+            expectedVersion: docData.version || 1,
+            notification:
+              targetRecipient && targetRecipient !== profile.uid
+                ? {
+                    id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    recipientId: targetRecipient,
+                    documentId: docData.id,
+                    docTitle: docData.title,
+                    type: mapStatusToNotificationType(nextStatus),
+                    messageLo: `ເອກະສານ "${docData.title}" ປ່ຽນສະຖານະເປັນ ${t.statuses[nextStatus]}`,
+                    messageEn: `Document "${docData.title}" moved to ${t.statuses[nextStatus]}`,
+                    read: false,
+                  }
+                : undefined,
+          }
+        );
       }
 
       const updatedDoc = await documentRepo.getDocument(docData.id);
@@ -419,12 +656,20 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
               <span className="font-tabular font-semibold">{docData.registryCode || docData.docNumber}</span>
               <span>·</span>
               <span className="font-semibold text-[var(--accent-primary)] dark:text-emerald-400">
                 {t.statuses[docData.status]}
               </span>
+              <span>·</span>
+              <span className="font-tabular">v{docData.version || 1}</span>
+              {isLocked && (
+                <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium">
+                  <Lock className="w-3 h-3" />
+                  {language === 'lo' ? 'ລັອກແລ້ວ' : 'Locked'}
+                </span>
+              )}
             </div>
             <h2 className="text-base font-bold text-gray-900 dark:text-white truncate">
               {docData.title || t.actions.newDoc}
@@ -444,7 +689,7 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
 
           <button
             type="button"
-            onClick={() => exportDocumentToDocx(docData)}
+            onClick={() => exportDocumentToDocx(docData, docData.marginConfig)}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800"
           >
             <Download className="w-3.5 h-3.5" />
@@ -455,12 +700,50 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             type="button"
             onClick={() => {
               setViewMode('preview');
-              setTimeout(() => window.print(), 150);
+              setTimeout(() => window.print(), 180);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>{t.actions.printPdf}</span>
+          </button>
+
+          {!isNew && (
+            <button
+              type="button"
+              onClick={() => {
+                if (sidePanelOpen && sidePanelTab === 'history') {
+                  setSidePanelOpen(false);
+                } else {
+                  setSidePanelOpen(true);
+                  setSidePanelTab('history');
+                  setTimeout(() => {
+                    sidePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  }, 60);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
+                sidePanelOpen && sidePanelTab === 'history'
+                  ? 'border-[var(--accent-primary)] bg-[var(--accent-light)] text-[var(--accent-primary)] dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>{language === 'lo' ? 'ປະຫວັດ' : 'History'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSidePanelOpen((open) => !open)}
+            aria-label={sidePanelOpen ? 'Hide side panel' : 'Show side panel'}
+            className="hidden lg:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800"
+          >
+            {sidePanelOpen ? (
+              <PanelRightClose className="w-3.5 h-3.5" />
+            ) : (
+              <PanelRightOpen className="w-3.5 h-3.5" />
+            )}
           </button>
 
           {canEditContent && (
@@ -478,14 +761,129 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
         </div>
       </div>
 
+      {/* AI Side-by-Side Diff Review Modal */}
+      {pendingAiSuggestion && (
+        <div className="no-print bg-white dark:bg-[#1F2937] border-2 border-[var(--accent-primary)] rounded-2xl p-5 space-y-4 shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-[var(--accent-primary)]" />
+              <h3 className="text-sm font-bold text-gray-900 dark:text-white">
+                {language === 'lo'
+                  ? 'ປຽບທຽບເນື້ອໃນເດີມ ກັບ ຄຳແນະນຳຂອງ Gemini AI'
+                  : 'Compare Original vs. Gemini AI Suggestion'}
+              </h3>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingAiSuggestion(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>{language === 'lo' ? 'ປະຕິເສດ' : 'Reject'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={acceptAiSuggestion}
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-semibold text-white"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>{language === 'lo' ? 'ຍອມຮັບ & ນຳໃຊ້' : 'Accept Suggestion'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 max-h-72 overflow-y-auto">
+              <p className="font-bold text-gray-500 uppercase mb-2">
+                {language === 'lo' ? 'ສະບັບປັດຈຸບັນ' : 'Current Original'}
+              </p>
+              <div
+                className="prose prose-xs dark:prose-invert max-w-none"
+                dangerouslySetInnerHTML={{
+                  __html: DOMPurify.sanitize(pendingAiSuggestion.originalHtml),
+                }}
+              />
+            </div>
+            <div className="p-4 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 max-h-72 overflow-y-auto">
+              <p className="font-bold text-[var(--accent-primary)] dark:text-emerald-400 uppercase mb-2">
+                {language === 'lo' ? 'ຂໍ້ສະເໜີຈາກ Gemini AI' : 'Gemini AI Suggestion'}
+              </p>
+              <div
+                className="prose prose-xs dark:prose-invert max-w-none"
+                dangerouslySetInnerHTML={{
+                  __html: DOMPurify.sanitize(pendingAiSuggestion.suggestedHtml),
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Split Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Editor OR A4 Preview */}
-        <div className="lg:col-span-8 space-y-4">
+        <div className={`${sidePanelOpen ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-4`}>
           {viewMode === 'preview' ? (
-            <A4DocumentPreview document={docData} />
+            <div className="space-y-3">
+              {/* Configurable A4 Margins Bar */}
+              <div className="no-print bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-3 flex flex-wrap items-center gap-3 text-xs">
+                <span className="font-semibold text-gray-700 dark:text-gray-200">
+                  {language === 'lo' ? 'ຂອບເຈ້ຍ A4 (mm):' : 'A4 Margins (mm):'}
+                </span>
+                {(['topMm', 'rightMm', 'bottomMm', 'leftMm'] as const).map((side) => (
+                  <label key={side} className="inline-flex items-center gap-1">
+                    <span className="text-gray-500 capitalize">{side.replace('Mm', '')}:</span>
+                    <input
+                      type="number"
+                      min={10}
+                      max={50}
+                      disabled={!canEditContent}
+                      value={(docData.marginConfig || DEFAULT_A4_MARGINS)[side]}
+                      onChange={(e) =>
+                        setDocData((prev) => ({
+                          ...prev,
+                          marginConfig: {
+                            ...(prev.marginConfig || DEFAULT_A4_MARGINS),
+                            [side]: Math.max(10, Math.min(50, Number(e.target.value) || 20)),
+                          },
+                        }))
+                      }
+                      className="w-14 px-2 py-1 rounded-lg bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 tabular-nums"
+                    />
+                  </label>
+                ))}
+              </div>
+              <A4DocumentPreview document={docData} margins={docData.marginConfig} />
+            </div>
           ) : (
             <div className="space-y-4">
+              {/* Required / Missing Field Warnings */}
+              {(missingFields.length > 0 || aiWarnings.length > 0) && canEditContent && (
+                <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-2xl p-3.5 text-xs space-y-1">
+                  <p className="font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {language === 'lo'
+                        ? 'ກວດສອບຂໍ້ມູນທີ່ຈຳເປັນກ່ອນສົ່ງອະນຸມັດ'
+                        : 'Required / Missing Fields Check'}
+                    </span>
+                  </p>
+                  {missingFields.length > 0 && (
+                    <p className="text-amber-800 dark:text-amber-200">
+                      {language === 'lo' ? 'ຊ່ອງທີ່ຍັງຂາດ: ' : 'Missing fields: '}
+                      {missingFields.join(', ')}
+                    </p>
+                  )}
+                  {aiWarnings.map((w, i) => (
+                    <p key={i} className="text-amber-800 dark:text-amber-200">
+                      • {w}
+                    </p>
+                  ))}
+                </div>
+              )}
+
               {/* Metadata Form */}
               <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-4 md:p-5 space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -497,7 +895,10 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
                       type="text"
                       disabled={!canEditContent}
                       value={docData.title}
-                      onChange={(e) => setDocData({ ...docData, title: e.target.value })}
+                      onChange={(e) => {
+                        dirtyRef.current = true;
+                        setDocData({ ...docData, title: e.target.value });
+                      }}
                       className="w-full px-3 py-2 rounded-xl text-sm bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 disabled:opacity-60"
                     />
                   </div>
@@ -509,16 +910,35 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
                       type="text"
                       disabled={!canEditContent}
                       value={docData.recipient}
-                      onChange={(e) => setDocData({ ...docData, recipient: e.target.value })}
+                      onChange={(e) => {
+                        dirtyRef.current = true;
+                        setDocData({ ...docData, recipient: e.target.value });
+                      }}
                       className="w-full px-3 py-2 rounded-xl text-sm bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 disabled:opacity-60"
                     />
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
+                    {t.aiStudio.referencesLabel}
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!canEditContent}
+                    value={docData.references || ''}
+                    onChange={(e) => {
+                      dirtyRef.current = true;
+                      setDocData({ ...docData, references: e.target.value });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 disabled:opacity-60"
+                  />
+                </div>
+
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
-                      Type
+                      {language === 'lo' ? 'ປະເພດ (21)' : 'Type (21)'}
                     </label>
                     <select
                       disabled={!canEditContent}
@@ -526,9 +946,9 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
                       onChange={(e) => setDocData({ ...docData, docType: e.target.value as DocumentType })}
                       className="w-full px-2.5 py-2 rounded-xl text-xs bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700"
                     >
-                      {Object.entries(t.docTypes).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
+                      {DOCUMENT_TYPES.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {language === 'lo' ? item.nameLo : item.nameEn}
                         </option>
                       ))}
                     </select>
@@ -572,7 +992,11 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
                     <select
                       disabled={!canEditContent}
                       value={docData.department}
-                      onChange={(e) => setDocData({ ...docData, department: e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const deptObj = LHSE_DEPARTMENTS.find((d) => d.lo === val || d.en === val);
+                        setDocData({ ...docData, department: val, departmentId: deptObj?.id || 'GEN' });
+                      }}
                       className="w-full px-2.5 py-2 rounded-xl text-xs bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700"
                     >
                       {LHSE_DEPARTMENTS.map((d) => (
@@ -583,9 +1007,25 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
                     </select>
                   </div>
                 </div>
+
+                {docData.priority === 'confidential' && canEditContent && (
+                  <label className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 pt-1">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(docData.confidentialAiApproved)}
+                      onChange={(e) =>
+                        setDocData({ ...docData, confidentialAiApproved: e.target.checked })
+                      }
+                    />
+                    <span>
+                      {language === 'lo'
+                        ? 'ອະນຸຍາດການປະມວນຜົນເອກະສານລັບດ້ວຍ Gemini AI (ຕາມນະໂຍບາຍອົງກອນ)'
+                        : 'Organizational authorization granted for Gemini AI processing of this confidential document'}
+                    </span>
+                  </label>
+                )}
               </div>
 
-              {/* AI Compliance Notes (if generated) */}
               {complianceNotes.length > 0 && (
                 <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-2xl p-4 text-xs space-y-1.5">
                   <p className="font-semibold text-emerald-800 dark:text-emerald-300">
@@ -599,39 +1039,97 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
                 </div>
               )}
 
-              {/* Tiptap Rich Text Editor */}
               <RichTextEditor
                 value={docData.contentHtml}
-                onChange={(html) => setDocData((prev) => ({ ...prev, contentHtml: html }))}
+                onChange={(html) => {
+                  dirtyRef.current = true;
+                  setDocData((prev) => ({ ...prev, contentHtml: html }));
+                }}
                 editable={canEditContent}
                 onAiRefine={handleAiRefine}
                 aiLoading={aiLoading}
+                autosaveLabel={autosaveStatus}
               />
             </div>
           )}
         </div>
 
-        {/* Right: Workflow Routing, Attachments & Audit Trail */}
-        <div className="no-print lg:col-span-4 space-y-4">
-          {/* Workflow Actions Card */}
+        {/* Right Sticky Side Panel: Workflow Routing, Revisions, Attachments & Real-Time History */}
+        {sidePanelOpen && (
+          <aside
+            ref={sidePanelRef}
+            aria-label={language === 'lo' ? 'ແຖບຂ້າງຂັ້ນຕອນ ແລະ ປະຫວັດ' : 'Workflow & History Side Panel'}
+            className="no-print lg:col-span-4 lg:sticky lg:top-20 space-y-4"
+          >
+            {/* Side Panel Switcher */}
+            <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-1.5 grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => setSidePanelTab('workflow')}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                  sidePanelTab === 'workflow'
+                    ? 'bg-[var(--accent-primary)] text-white'
+                    : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{language === 'lo' ? 'ຂັ້ນຕອນ & ໄຟລ໌' : 'Workflow'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidePanelTab('history')}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                  sidePanelTab === 'history'
+                    ? 'bg-[var(--accent-primary)] text-white'
+                    : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+                }`}
+              >
+                <History className="w-3.5 h-3.5 shrink-0" />
+                <span>{language === 'lo' ? 'ປະຫວັດສົດ' : 'History'}</span>
+              </button>
+            </div>
+
+            {sidePanelTab === 'history' ? (
+              isNew ? (
+                <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-6 text-center space-y-2">
+                  <History className="w-7 h-7 text-gray-400 mx-auto" />
+                  <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
+                    {language === 'lo'
+                      ? 'ຍັງບໍ່ມີປະຫວັດເອກະສານ'
+                      : 'History Begins After Saving'}
+                  </p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {language === 'lo'
+                      ? 'ກະລຸນາບັນທຶກສະບັບຮ່າງກ່ອນ ເພື່ອຕິດຕາມປະຫວັດການແກ້ໄຂ ແລະ ອະນຸມັດແບບສົດ.'
+                      : 'Save this draft to start recording a real-time timeline of edits, approvals, and status transitions.'}
+                  </p>
+                </div>
+              ) : (
+                <DocumentHistory
+                  documentId={docData.id}
+                  maxHeightClassName="max-h-[calc(100vh-17rem)] overflow-y-auto pr-1"
+                />
+              )
+            ) : (
+              <>
           <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-5 space-y-4">
             <h3 className="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-[var(--accent-primary)]" />
-              <span>{language === 'lo' ? 'ຂັ້ນຕອນການອະນຸມັດ' : 'Approval Workflow'}</span>
+              <span>{language === 'lo' ? 'ຂັ້ນຕອນອະນຸມັດ (13 ສະຖານະ)' : 'Workflow & Signing'}</span>
             </h3>
 
-            {!isNew && (docData.status === 'draft' || docData.status === 'rejected') && (
+            {!isNew && isEditableStatus(docData.status) && (
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs font-medium text-gray-600 dark:text-gray-300 mb-1">
-                    {language === 'lo' ? 'ຜູ້ກວດສອບ' : 'Assign Reviewer'}
+                    {language === 'lo' ? 'ມອບໝາຍຜູ້ກວດສອບ' : 'Assign Reviewer'}
                   </label>
                   <select
                     value={selectedReviewerId}
                     onChange={(e) => setSelectedReviewerId(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl text-xs bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700"
                   >
-                    <option value="">{profile?.displayName} (Self / Default)</option>
+                    <option value="">{profile?.displayName} (Default)</option>
                     {directory.map((u) => (
                       <option key={u.uid} value={u.uid}>
                         {u.displayName} ({u.role})
@@ -640,118 +1138,124 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
                   </select>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => handleWorkflowTransition('pending_review', 'SUBMIT_REVIEW')}
-                    style={{ backgroundColor: 'var(--accent-primary)' }}
-                    className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2"
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 dark:text-gray-300 mb-1">
+                    {language === 'lo' ? 'ມອບໝາຍຜູ້ລົງນາມ (Executive)' : 'Assign Executive Signatory'}
+                  </label>
+                  <select
+                    value={selectedApproverId}
+                    onChange={(e) => setSelectedApproverId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700"
                   >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{t.actions.submitReview}</span>
-                  </button>
-
-                  {docData.status === 'draft' && (
-                    <button
-                      type="button"
-                      onClick={handleDelete}
-                      className="w-full py-2 px-4 rounded-xl text-xs font-medium text-red-600 border border-red-200 dark:border-red-900/50 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center gap-2"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>{t.actions.deleteDraft}</span>
-                    </button>
-                  )}
+                    <option value="">{language === 'lo' ? 'ຄະນະບໍລິຫານ / ຜູ້ອຳນວຍການ' : 'Any Executive / Admin'}</option>
+                    {directory
+                      .filter((u) => u.role === 'executive' || u.role === 'admin')
+                      .map((u) => (
+                        <option key={u.uid} value={u.uid}>
+                          {u.displayName} ({u.role})
+                        </option>
+                      ))}
+                  </select>
                 </div>
               </div>
             )}
 
-            {!isNew && docData.status === 'pending_review' && isPrivilegedReviewer && (
+            {/* Dynamic Workflow Transition Buttons */}
+            {!isNew && availableTransitions.length > 0 && (
               <div className="space-y-2">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => handleWorkflowTransition('pending_approval', 'FORWARD_APPROVAL')}
-                  style={{ backgroundColor: 'var(--accent-primary)' }}
-                  className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{t.actions.forwardApproval}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => handleWorkflowTransition('rejected', 'RETURN_REVISION', true)}
-                  className="w-full py-2 px-4 rounded-xl text-xs font-medium text-red-600 border border-red-200 dark:border-red-900/50 flex items-center justify-center gap-2"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{t.actions.reject}</span>
-                </button>
+                {availableTransitions.map((rule) => {
+                  const isNegative =
+                    rule.to === 'returned_for_revision' ||
+                    rule.to === 'rejected' ||
+                    rule.to === 'revoked';
+                  return (
+                    <button
+                      key={`${rule.from}-${rule.to}`}
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleTransition(rule)}
+                      style={isNegative ? undefined : { backgroundColor: 'var(--accent-primary)' }}
+                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-opacity disabled:opacity-50 ${
+                        isNegative
+                          ? 'text-red-600 border border-red-200 dark:border-red-900/50 hover:bg-red-50 dark:hover:bg-red-950/30'
+                          : 'text-white hover:opacity-95'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{language === 'lo' ? rule.labelLo : rule.labelEn}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
 
-            {!isNew && docData.status === 'pending_approval' && isExecutive && (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => handleWorkflowTransition('approved', 'APPROVE_AND_SIGN')}
-                  style={{ backgroundColor: 'var(--accent-primary)' }}
-                  className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{t.actions.approveSign}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => handleWorkflowTransition('rejected', 'RETURN_REVISION', true)}
-                  className="w-full py-2 px-4 rounded-xl text-xs font-medium text-red-600 border border-red-200 dark:border-red-900/50 flex items-center justify-center gap-2"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{t.actions.reject}</span>
-                </button>
-              </div>
-            )}
-
-            {!isNew && docData.status === 'approved' && isPrivilegedReviewer && (
+            {!isNew && docData.status === 'draft' && canEditContent && (
               <button
                 type="button"
-                disabled={saving}
-                onClick={() => handleWorkflowTransition('registered', 'ASSIGN_REGISTRY')}
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2"
+                onClick={handleDelete}
+                className="w-full py-2 px-4 rounded-xl text-xs font-medium text-red-600 border border-red-200 dark:border-red-900/50 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center gap-2"
               >
-                <Hash className="w-3.5 h-3.5" />
-                <span>{t.actions.registerDoc}</span>
-              </button>
-            )}
-
-            {!isNew && docData.status === 'registered' && isPrivilegedReviewer && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => handleWorkflowTransition('archived', 'ARCHIVE_RECORD')}
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold border border-gray-300 dark:border-gray-600 text-gray-800 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-gray-800"
-              >
-                {t.actions.archiveDoc}
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t.actions.deleteDraft}</span>
               </button>
             )}
 
             {docData.signatureHash && (
               <div className="pt-3 border-t border-gray-100 dark:border-gray-800 text-xs space-y-1">
                 <p className="font-semibold text-emerald-700 dark:text-emerald-400">
-                  Digital Signature Verified
+                  HMAC-SHA256 Integrity Proof Verified
                 </p>
-                <p className="text-gray-500 dark:text-gray-400">
-                  {docData.approverName} · {docData.signedAt}
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                  {docData.signedByName || docData.approverName} · {docData.signedAt}
                 </p>
                 <p className="font-tabular text-[11px] text-gray-400 break-all">
                   {docData.qrVerifyToken}
                 </p>
+                <p className="text-[10px] text-gray-400 italic">
+                  {language === 'lo'
+                    ? 'ລະບົບຢັ້ງຢືນຄວາມຖືກຕ້ອງພາຍໃນ (HMAC Proof), ບໍ່ແມ່ນໃບຢັ້ງຢືນ PKI ທາງກົດໝາຍ.'
+                    : 'Internal HMAC-SHA256 integrity proof (distinct from qualified PKI certificate).'}
+                </p>
               </div>
             )}
           </div>
+
+          {/* Revision Snapshots */}
+          {!isNew && revisions.length > 0 && (
+            <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-5 space-y-3">
+              <h3 className="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <History className="w-4 h-4 text-[var(--accent-primary)]" />
+                <span>{language === 'lo' ? 'ສະບັບບັນທຶກ (Revisions)' : 'Saved Revisions'}</span>
+              </h3>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {revisions.map((rev) => (
+                  <div key={rev.id} className="text-xs py-1.5 border-b border-gray-100 dark:border-gray-800 last:border-0 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-gray-800 dark:text-gray-200">
+                        v{rev.version} · {rev.savedByName}
+                      </p>
+                      <p className="text-[11px] text-gray-400 truncate">{rev.summary}</p>
+                    </div>
+                    {canEditContent && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDocData((prev) => ({
+                            ...prev,
+                            title: rev.title,
+                            contentHtml: rev.contentHtml,
+                          }))
+                        }
+                        className="text-[11px] font-medium text-[var(--accent-primary)] hover:underline shrink-0"
+                      >
+                        {language === 'lo' ? 'ກູ້ຄືນ' : 'Restore'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Secure Attachments Metadata */}
           {!isNew && (
@@ -787,9 +1291,27 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             </div>
           )}
 
-          {/* Live Document History Timeline */}
-          {!isNew && <DocumentHistory documentId={docData.id} />}
-        </div>
+            {!isNew && (
+              <button
+                type="button"
+                onClick={() => setSidePanelTab('history')}
+                className="w-full bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 hover:border-[var(--accent-primary)] rounded-2xl p-4 flex items-center justify-between text-xs font-semibold text-gray-800 dark:text-gray-100 transition-colors"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <History className="w-4 h-4 text-[var(--accent-primary)]" />
+                  <span>
+                    {language === 'lo'
+                      ? 'ເປີດໄທມ໌ໄລນ໌ປະຫວັດ ແລະ ການອະນຸມັດແບບສົດ'
+                      : 'Open Real-Time Edit & Approval Timeline'}
+                  </span>
+                </span>
+                <span className="text-[var(--accent-primary)]">→</span>
+              </button>
+            )}
+              </>
+            )}
+          </aside>
+        )}
       </div>
     </div>
   );

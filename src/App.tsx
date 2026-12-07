@@ -7,14 +7,19 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { db, handleFirestoreError, OperationType } from './lib/firebase';
+import { AdminCenterPage } from './pages/AdminCenterPage';
 import { AiStudioPage } from './pages/AiStudioPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
+import { ArchivePage } from './pages/ArchivePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DocumentEditorPage } from './pages/DocumentEditorPage';
 import { DocumentsPage } from './pages/DocumentsPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { ProfileSettingsPage } from './pages/ProfileSettingsPage';
 import { RegistryPage } from './pages/RegistryPage';
+import { ReportsPage } from './pages/ReportsPage';
 import { TemplatesPage } from './pages/TemplatesPage';
+import { VerifyTokenPage } from './pages/VerifyTokenPage';
 import { documentRepo } from './repositories/DocumentRepository';
 import type { NotificationItem, OfficialDocument } from './types/document';
 
@@ -44,13 +49,12 @@ function AuthenticatedWorkspace() {
     }
   }, [authReady, user, profile, loadDocuments]);
 
-  // Live bounded notification subscription gated on authReady & uid
   useEffect(() => {
     if (!authReady || !user) return;
     const notifQuery = query(
       collection(db, 'notifications'),
       where('recipientId', '==', user.uid),
-      limit(20)
+      limit(40)
     );
     const unsubscribe = onSnapshot(
       notifQuery,
@@ -78,7 +82,7 @@ function AuthenticatedWorkspace() {
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 rounded-full border-4 border-[#087C60] border-t-transparent animate-spin" />
           <p className="text-xs font-medium text-gray-500 dark:text-gray-400">
-            LHSE Smart Document AI...
+            LHSE Smart Document AI V2.0...
           </p>
         </div>
       </div>
@@ -89,14 +93,18 @@ function AuthenticatedWorkspace() {
     return <AuthGateView />;
   }
 
+  const handleMarkOneRead = (id: string) =>
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  const handleMarkAllRead = () =>
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+
   return (
     <AppShell
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
       notifications={notifications}
-      onNotificationRead={(id) =>
-        setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)))
-      }
+      onNotificationRead={handleMarkOneRead}
+      onAllNotificationsRead={handleMarkAllRead}
     >
       <Routes>
         <Route
@@ -141,6 +149,19 @@ function AuthenticatedWorkspace() {
           element={<RegistryPage documents={documents} />}
         />
         <Route path="/templates" element={<TemplatesPage />} />
+        <Route path="/archive" element={<ArchivePage documents={documents} />} />
+        <Route path="/reports" element={<ReportsPage documents={documents} />} />
+        <Route
+          path="/notifications"
+          element={
+            <NotificationsPage
+              notifications={notifications}
+              onNotificationRead={handleMarkOneRead}
+              onAllRead={handleMarkAllRead}
+            />
+          }
+        />
+        <Route path="/admin" element={<AdminCenterPage />} />
         <Route path="/profile" element={<ProfileSettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
@@ -154,7 +175,12 @@ export default function App() {
       <ThemeProvider>
         <AuthProvider>
           <BrowserRouter>
-            <AuthenticatedWorkspace />
+            <Routes>
+              {/* Public QR Verification Routes accessible outside AuthGateView */}
+              <Route path="/verify" element={<VerifyTokenPage />} />
+              <Route path="/verify/:token" element={<VerifyTokenPage />} />
+              <Route path="/*" element={<AuthenticatedWorkspace />} />
+            </Routes>
           </BrowserRouter>
         </AuthProvider>
       </ThemeProvider>

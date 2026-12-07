@@ -9,7 +9,16 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, CheckCircle2, Clock, Database, FileText, Plus, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  BarChart3,
+  CheckCircle2,
+  Clock,
+  Database,
+  FileText,
+  Plus,
+  Sparkles,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { formatDateVientiane } from '../i18n/translations';
@@ -32,31 +41,44 @@ export function DashboardPage({ documents, loading, onRefresh }: DashboardPagePr
   const stats = useMemo(() => {
     const total = documents.length;
     const pending = documents.filter(
-      (d) => d.status === 'pending_review' || d.status === 'pending_approval'
+      (d) =>
+        d.status === 'submitted' ||
+        d.status === 'pending_review' ||
+        d.status === 'pending_approval' ||
+        d.status === 'pending_signature'
     ).length;
     const registered = documents.filter(
-      (d) => d.status === 'registered' || d.status === 'approved' || d.status === 'archived'
+      (d) =>
+        d.status === 'approved' ||
+        d.status === 'signed' ||
+        d.status === 'registered' ||
+        d.status === 'issued' ||
+        d.status === 'archived'
     ).length;
     const aiDrafted = documents.filter((d) => d.aiAssisted).length;
     return { total, pending, registered, aiDrafted };
   }, [documents]);
 
   const typeChartData = useMemo(() => {
-    const counts: Record<string, number> = {
-      official_letter: 0,
-      proposal: 0,
-      memo: 0,
-      decision: 0,
-      report: 0,
-      contract: 0,
-    };
+    const counts = new Map<string, number>();
     documents.forEach((docItem) => {
-      counts[docItem.docType] = (counts[docItem.docType] || 0) + 1;
+      counts.set(docItem.docType, (counts.get(docItem.docType) || 0) + 1);
     });
-    return Object.entries(counts).map(([key, count]) => ({
-      name: t.docTypes[key as keyof typeof t.docTypes],
-      count,
-    }));
+    if (counts.size === 0) {
+      return [
+        { name: t.docTypes.official_letter, count: 0 },
+        { name: t.docTypes.proposal, count: 0 },
+        { name: t.docTypes.memo, count: 0 },
+        { name: t.docTypes.decision, count: 0 },
+      ];
+    }
+    return Array.from(counts.entries())
+      .map(([key, count]) => ({
+        name: t.docTypes[key as keyof typeof t.docTypes] || key,
+        count,
+      }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
   }, [documents, t]);
 
   const handleSeedDemo = async () => {
@@ -147,7 +169,7 @@ export function DashboardPage({ documents, loading, onRefresh }: DashboardPagePr
         })}
       </div>
 
-      {/* Empty State with Optional Sample Loader */}
+      {/* Empty State or Data Grid */}
       {!loading && documents.length === 0 ? (
         <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-8 md:p-12 text-center">
           <div className="w-12 h-12 mx-auto mb-4 rounded-2xl bg-[var(--accent-light)] dark:bg-emerald-950/50 text-[var(--accent-primary)] flex items-center justify-center">
@@ -220,16 +242,19 @@ export function DashboardPage({ documents, loading, onRefresh }: DashboardPagePr
                       <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">
                         <span className="font-tabular">{docItem.registryCode || docItem.docNumber}</span>
                         <span className="mx-1.5">·</span>
-                        <span>{t.docTypes[docItem.docType]}</span>
+                        <span>{t.docTypes[docItem.docType] || docItem.docType}</span>
                         <span className="mx-1.5">·</span>
                         <span className="tabular-nums">{formatDateVientiane(docItem.updatedAt)}</span>
                       </p>
                     </div>
                     <span
                       className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-                        docItem.status === 'approved' || docItem.status === 'registered'
+                        docItem.status === 'approved' ||
+                        docItem.status === 'signed' ||
+                        docItem.status === 'registered' ||
+                        docItem.status === 'issued'
                           ? 'text-emerald-600 dark:text-emerald-400'
-                          : docItem.status === 'rejected'
+                          : docItem.status === 'rejected' || docItem.status === 'revoked'
                           ? 'text-red-600 dark:text-red-400'
                           : 'text-amber-600 dark:text-amber-400'
                       }`}
@@ -244,9 +269,19 @@ export function DashboardPage({ documents, loading, onRefresh }: DashboardPagePr
 
           {/* Analytics Bar Chart */}
           <div className="lg:col-span-5 bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-5 flex flex-col">
-            <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-4">
-              {t.dashboard.byType}
-            </h3>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-semibold text-gray-900 dark:text-white">
+                {t.dashboard.byType}
+              </h3>
+              <button
+                type="button"
+                onClick={() => navigate('/reports')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-primary)] dark:text-emerald-400 hover:underline"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>{t.nav.reports}</span>
+              </button>
+            </div>
             <div className="flex-1 min-h-[240px]">
               <ResponsiveContainer width="100%" height={240}>
                 <BarChart data={typeChartData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>

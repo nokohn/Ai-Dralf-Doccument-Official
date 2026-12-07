@@ -10,11 +10,13 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "role": { "type": "string", "enum": ["staff", "reviewer", "executive", "admin"] },
         "department": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 32 },
         "position": { "type": "string", "minLength": 1, "maxLength": 120 },
         "preferredLanguage": { "type": "string", "enum": ["lo", "en"] },
         "themeMode": { "type": "string", "enum": ["light", "dark"] },
         "accentColor": { "type": "string", "minLength": 4, "maxLength": 20 },
         "photoUrl": { "type": "string", "maxLength": 500 },
+        "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -29,27 +31,47 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "role": { "type": "string", "enum": ["staff", "reviewer", "executive", "admin"] },
         "department": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 32 },
         "position": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "active": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "role", "department", "position", "updatedAt"]
     },
     "OfficialDocument": {
       "title": "OfficialDocument",
-      "description": "Official LHSE document with AI drafting metadata, approval workflow status, digital signature, and registry tracking.",
+      "description": "Official LHSE document with 21 types, 13 workflow states, HMAC integrity proof, optimistic versioning, and QR verification token.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "docNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
         "title": { "type": "string", "minLength": 1, "maxLength": 300 },
         "titleEn": { "type": "string", "maxLength": 300 },
-        "docType": { "type": "string", "enum": ["official_letter", "proposal", "memo", "decision", "report", "contract"] },
+        "docType": {
+          "type": "string",
+          "enum": [
+            "official_letter", "notification", "meeting_invitation", "meeting_minutes",
+            "proposal", "memo", "report", "decision", "official_order", "instruction",
+            "authorization_letter", "confirmation_letter", "reply_letter", "approval_request",
+            "work_plan", "summary_report", "internal_correspondence", "external_correspondence",
+            "contract", "bilingual_document", "custom_document"
+          ]
+        },
         "language": { "type": "string", "enum": ["lo", "en", "bilingual"] },
         "department": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 32 },
         "recipient": { "type": "string", "maxLength": 250 },
+        "references": { "type": "string", "maxLength": 2000 },
         "contentHtml": { "type": "string", "minLength": 1, "maxLength": 120000 },
         "summary": { "type": "string", "maxLength": 2000 },
-        "status": { "type": "string", "enum": ["draft", "pending_review", "pending_approval", "approved", "rejected", "registered", "archived"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft", "submitted", "pending_review", "pending_approval",
+            "returned_for_revision", "rejected", "approved", "pending_signature",
+            "signed", "registered", "issued", "archived", "revoked"
+          ]
+        },
         "priority": { "type": "string", "enum": ["normal", "urgent", "confidential"] },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -58,9 +80,21 @@
         "approverId": { "type": "string", "maxLength": 128 },
         "approverName": { "type": "string", "maxLength": 120 },
         "signatureHash": { "type": "string", "maxLength": 256 },
+        "integrityProofType": { "type": "string", "maxLength": 64 },
         "signedAt": { "type": "string", "maxLength": 64 },
+        "signedByUid": { "type": "string", "maxLength": 128 },
+        "signedByName": { "type": "string", "maxLength": 120 },
+        "signingConsentAt": { "type": "string", "maxLength": 64 },
         "registryCode": { "type": "string", "maxLength": 64 },
         "qrVerifyToken": { "type": "string", "maxLength": 128 },
+        "issuedAt": { "type": "string", "maxLength": 64 },
+        "revokedAt": { "type": "string", "maxLength": 64 },
+        "revocationReason": { "type": "string", "maxLength": 1000 },
+        "templateId": { "type": "string", "maxLength": 128 },
+        "templateVersion": { "type": "number" },
+        "version": { "type": "number" },
+        "confidentialAiApproved": { "type": "boolean" },
+        "marginConfig": { "type": "object" },
         "tags": { "type": "array" },
         "aiAssisted": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -85,6 +119,23 @@
       },
       "required": ["id", "documentId", "action", "actorId", "actorName", "fromStatus", "toStatus", "comment", "createdAt"]
     },
+    "DocumentRevision": {
+      "title": "DocumentRevision",
+      "description": "Immutable content revision snapshot for version history comparison.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "documentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "contentHtml": { "type": "string", "minLength": 1, "maxLength": 120000 },
+        "savedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "savedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "documentId", "version", "title", "contentHtml", "savedByUid", "savedByName", "summary", "createdAt"]
+    },
     "DocumentAttachment": {
       "title": "DocumentAttachment",
       "description": "Secure attachment metadata linked to an official document.",
@@ -103,18 +154,23 @@
     },
     "DocumentTemplate": {
       "title": "DocumentTemplate",
-      "description": "Standardized LHSE official document template.",
+      "description": "Versioned standardized LHSE official document template.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "nameLo": { "type": "string", "minLength": 1, "maxLength": 200 },
         "nameEn": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "docType": { "type": "string", "enum": ["official_letter", "proposal", "memo", "decision", "report", "contract"] },
+        "docType": { "type": "string" },
         "department": { "type": "string", "minLength": 1, "maxLength": 120 },
         "defaultRecipient": { "type": "string", "maxLength": 250 },
         "structureHtml": { "type": "string", "minLength": 1, "maxLength": 50000 },
         "descriptionLo": { "type": "string", "maxLength": 500 },
         "descriptionEn": { "type": "string", "maxLength": 500 },
+        "placeholders": { "type": "array" },
+        "requiredFields": { "type": "array" },
+        "version": { "type": "number" },
+        "published": { "type": "boolean" },
+        "archived": { "type": "boolean" },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -130,7 +186,8 @@
         "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "documentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "docTitle": { "type": "string", "minLength": 1, "maxLength": 300 },
-        "type": { "type": "string", "enum": ["review_requested", "approval_requested", "approved", "rejected", "registered"] },
+        "type": { "type": "string", "enum": ["review_requested", "approval_requested", "signature_requested", "approved", "signed", "returned_for_revision", "rejected", "registered", "issued", "revoked"] },
+        "dedupeKey": { "type": "string", "maxLength": 160 },
         "messageLo": { "type": "string", "minLength": 1, "maxLength": 500 },
         "messageEn": { "type": "string", "minLength": 1, "maxLength": 500 },
         "read": { "type": "boolean" },
@@ -140,52 +197,129 @@
     },
     "OrgSettings": {
       "title": "OrgSettings",
-      "description": "Organization-wide configuration for LHSE Smart Document AI.",
+      "description": "Organization-wide configuration for LHSE Smart Document AI V2.0.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgNameLo": { "type": "string", "maxLength": 200 },
+        "orgNameEn": { "type": "string", "maxLength": 200 },
+        "orgShortCode": { "type": "string", "maxLength": 24 },
         "defaultAiModel": { "type": "string", "minLength": 1, "maxLength": 64 },
         "defaultLanguage": { "type": "string", "enum": ["lo", "en"] },
         "docNumberPrefix": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "docNumberFormat": { "type": "string", "maxLength": 64 },
         "fiscalYear": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "allowConfidentialAi": { "type": "boolean" },
+        "defaultMargins": { "type": "object" },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "defaultAiModel", "defaultLanguage", "docNumberPrefix", "fiscalYear", "updatedBy", "updatedAt"]
+    },
+    "SequenceCounter": {
+      "title": "SequenceCounter",
+      "description": "Atomic monotonic document registry counter per organization/department/year.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "prefix": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "departmentCode": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "fiscalYear": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "lastNumber": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "prefix", "departmentCode", "fiscalYear", "lastNumber", "updatedBy", "updatedAt"]
+    },
+    "PublicVerificationRecord": {
+      "title": "PublicVerificationRecord",
+      "description": "Non-confidential QR verification metadata accessible by exact token lookup.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string", "minLength": 12, "maxLength": 128 },
+        "docNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "registryCode": { "type": "string", "maxLength": 64 },
+        "issuingOrg": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "docType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "issueDate": { "type": "string", "maxLength": 64 },
+        "signedAt": { "type": "string", "maxLength": 64 },
+        "verificationStatus": { "type": "string", "enum": ["valid", "revoked", "pending"] },
+        "revocationStatus": { "type": "string", "enum": ["active", "revoked"] },
+        "revokedAt": { "type": "string", "maxLength": 64 },
+        "revocationReason": { "type": "string", "maxLength": 1000 },
+        "integrityProofType": { "type": "string", "maxLength": 64 },
+        "isConfidential": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["token", "docNumber", "issuingOrg", "department", "docType", "verificationStatus", "revocationStatus", "integrityProofType", "isConfidential", "updatedAt"]
+    },
+    "DepartmentRecord": {
+      "title": "DepartmentRecord",
+      "description": "Enterprise department metadata and short code.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "nameLo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "headUid": { "type": "string", "maxLength": 128 },
+        "headName": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "nameLo", "nameEn", "active", "updatedAt"]
+    },
+    "DigitalStampRecord": {
+      "title": "DigitalStampRecord",
+      "description": "Official LHSE digital seal / stamp metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nameLo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "stampTextLo": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "stampTextEn": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "colorHex": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "active": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameLo", "nameEn", "departmentId", "stampTextLo", "stampTextEn", "colorHex", "active", "updatedBy", "updatedAt"]
+    },
+    "WorkflowConfigRecord": {
+      "title": "WorkflowConfigRecord",
+      "description": "Configurable organizational approval workflow rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nameLo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requireReviewerBeforeExecutive": { "type": "boolean" },
+        "requireExecutiveConsentForProof": { "type": "boolean" },
+        "autoAssignRegistryOnIssue": { "type": "boolean" },
+        "allowSelfReview": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameLo", "nameEn", "requireReviewerBeforeExecutive", "requireExecutiveConsentForProof", "autoAssignRegistryOnIssue", "allowSelfReview", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profile and UI preferences (PII restricted to owner or admin)."
-    },
-    "/userDirectory/{userId}": {
-      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
-      "description": "Non-PII directory of LHSE staff, reviewers, and executives."
-    },
-    "/documents/{documentId}": {
-      "schema": { "$ref": "#/entities/OfficialDocument" },
-      "description": "Official LHSE documents, drafts, approvals, registered records, and archives."
-    },
-    "/documents/{documentId}/auditLogs/{logId}": {
-      "schema": { "$ref": "#/entities/DocumentAuditLog" },
-      "description": "Immutable workflow audit trail for each document."
-    },
-    "/documents/{documentId}/attachments/{attachmentId}": {
-      "schema": { "$ref": "#/entities/DocumentAttachment" },
-      "description": "Attachment metadata linked to each document."
-    },
-    "/templates/{templateId}": {
-      "schema": { "$ref": "#/entities/DocumentTemplate" },
-      "description": "Authorized LHSE Lao and English document templates."
-    },
-    "/notifications/{notificationId}": {
-      "schema": { "$ref": "#/entities/NotificationItem" },
-      "description": "Workflow notifications addressed to individual recipients."
-    },
-    "/orgSettings/{settingId}": {
-      "schema": { "$ref": "#/entities/OrgSettings" },
-      "description": "Global LHSE organization configuration."
-    }
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user profile and UI preferences (PII restricted to owner or admin)." },
+    "/userDirectory/{userId}": { "schema": { "$ref": "#/entities/UserDirectoryEntry" }, "description": "Non-PII directory of LHSE staff, reviewers, and executives." },
+    "/documents/{documentId}": { "schema": { "$ref": "#/entities/OfficialDocument" }, "description": "Official LHSE documents across 21 types and 13 workflow states." },
+    "/documents/{documentId}/auditLogs/{logId}": { "schema": { "$ref": "#/entities/DocumentAuditLog" }, "description": "Immutable workflow audit trail for each document." },
+    "/documents/{documentId}/revisions/{revisionId}": { "schema": { "$ref": "#/entities/DocumentRevision" }, "description": "Immutable content revision snapshots." },
+    "/documents/{documentId}/attachments/{attachmentId}": { "schema": { "$ref": "#/entities/DocumentAttachment" }, "description": "Attachment metadata linked to each document." },
+    "/templates/{templateId}": { "schema": { "$ref": "#/entities/DocumentTemplate" }, "description": "Authorized LHSE Lao and English versioned document templates." },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Workflow notifications addressed to individual recipients." },
+    "/orgSettings/{settingId}": { "schema": { "$ref": "#/entities/OrgSettings" }, "description": "Global LHSE organization configuration." },
+    "/sequences/{sequenceId}": { "schema": { "$ref": "#/entities/SequenceCounter" }, "description": "Atomic sequential registry counter documents." },
+    "/verificationTokens/{token}": { "schema": { "$ref": "#/entities/PublicVerificationRecord" }, "description": "Publicly verifiable non-confidential QR token metadata." },
+    "/departments/{deptId}": { "schema": { "$ref": "#/entities/DepartmentRecord" }, "description": "LHSE organization departments." },
+    "/stamps/{stampId}": { "schema": { "$ref": "#/entities/DigitalStampRecord" }, "description": "LHSE official digital stamp configurations." },
+    "/workflowConfigs/{configId}": { "schema": { "$ref": "#/entities/WorkflowConfigRecord" }, "description": "LHSE approval workflow configurations." }
   }
 }

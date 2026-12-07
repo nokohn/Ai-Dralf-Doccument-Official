@@ -21,6 +21,7 @@
 html {
   font-family: 'Noto Sans Lao', 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
   scroll-behavior: smooth;
+  text-rendering: optimizeLegibility;
 }
 
 html[lang="en"] {
@@ -28,7 +29,9 @@ html[lang="en"] {
 }
 
 .font-official-doc {
-  font-family: 'Phetsarath', 'Noto Serif Lao', 'Noto Sans Lao', serif;
+  font-family: 'Phetsarath OT', 'Phetsarath', 'Noto Serif Lao', 'Noto Sans Lao', serif;
+  line-height: 1.85;
+  font-feature-settings: "kern" 1, "liga" 1;
 }
 
 .font-tabular {
@@ -43,8 +46,8 @@ html[lang="en"] {
 /* Tiptap Editor Clean Enterprise Styling */
 .tiptap {
   outline: none;
-  min-height: 320px;
-  line-height: 1.75;
+  min-height: 360px;
+  line-height: 1.85;
 }
 
 .tiptap p.is-editor-empty:first-child::before {
@@ -55,11 +58,25 @@ html[lang="en"] {
   height: 0;
 }
 
-.tiptap h3 {
-  font-size: 1.125rem;
+.tiptap h1 {
+  font-size: 1.375rem;
+  font-weight: 700;
+  margin-top: 1.1rem;
+  margin-bottom: 0.5rem;
+}
+
+.tiptap h2 {
+  font-size: 1.2rem;
   font-weight: 700;
   margin-top: 1rem;
   margin-bottom: 0.5rem;
+}
+
+.tiptap h3 {
+  font-size: 1.075rem;
+  font-weight: 700;
+  margin-top: 0.9rem;
+  margin-bottom: 0.45rem;
 }
 
 .tiptap ul {
@@ -74,6 +91,17 @@ html[lang="en"] {
   margin: 0.5rem 0;
 }
 
+.tiptap blockquote {
+  border-left: 2px solid #9CA3AF;
+  padding-left: 1rem;
+  margin: 0.75rem 0;
+  color: #4B5563;
+}
+
+.dark .tiptap blockquote {
+  color: #D1D5DB;
+}
+
 .tiptap table {
   border-collapse: collapse;
   width: 100%;
@@ -83,12 +111,65 @@ html[lang="en"] {
 .tiptap th,
 .tiptap td {
   border: 1px solid #D1D5DB;
-  padding: 0.5rem 0.75rem;
+  padding: 0.45rem 0.65rem;
   text-align: left;
+  vertical-align: top;
+}
+
+.dark .tiptap th,
+.dark .tiptap td {
+  border-color: #4B5563;
+}
+
+.tiptap th {
+  background-color: #F3F4F6;
+  font-weight: 700;
+}
+
+.dark .tiptap th {
+  background-color: #374151;
+}
+
+.tiptap img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.tiptap hr[data-page-break="true"],
+.lhse-page-break {
+  border: none;
+  border-top: 2px dashed #087C60;
+  margin: 1.5rem 0;
+  position: relative;
+}
+
+.tiptap hr[data-page-break="true"]::after {
+  content: 'PAGE BREAK';
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #FFFFFF;
+  color: #087C60;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 8px;
+  letter-spacing: 0.08em;
+}
+
+.dark .tiptap hr[data-page-break="true"]::after {
+  background: #1F2937;
 }
 
 /* Official A4 Preview & Print Rules */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
   body * {
     visibility: hidden;
   }
@@ -105,11 +186,18 @@ html[lang="en"] {
     width: 210mm;
     min-height: 297mm;
     margin: 0;
-    padding: 18mm 20mm;
     box-shadow: none !important;
     border: none !important;
     background: #FFFFFF !important;
     color: #111827 !important;
+  }
+
+  #lhse-a4-print-area hr[data-page-break="true"] {
+    page-break-after: always;
+    break-after: page;
+    visibility: hidden;
+    margin: 0;
+    border: none;
   }
 
   .no-print {
