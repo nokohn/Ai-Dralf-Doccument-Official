@@ -92,7 +92,7 @@ interface RichTextEditorProps {
   value: string;
   onChange: (html: string) => void;
   editable?: boolean;
-  onAiRefine?: (action: RefineAction) => void;
+  onAiRefine?: (action: RefineAction, selectedText?: string, customInstruction?: string) => void;
   aiLoading?: boolean;
   autosaveLabel?: string;
 }
@@ -110,6 +110,7 @@ export function RichTextEditor({
   const [showFindReplace, setShowFindReplace] = useState(false);
   const [findTerm, setFindTerm] = useState('');
   const [replaceTerm, setReplaceTerm] = useState('');
+  const [selectedText, setSelectedText] = useState('');
 
   const editor = useEditor({
     extensions: [
@@ -136,6 +137,14 @@ export function RichTextEditor({
     editable,
     onUpdate: ({ editor: ed }) => {
       onChange(ed.getHTML());
+    },
+    onSelectionUpdate: ({ editor: ed }) => {
+      const { from, to } = ed.state.selection;
+      if (to > from) {
+        setSelectedText(ed.state.doc.textBetween(from, to, ' ').trim());
+      } else {
+        setSelectedText('');
+      }
     },
   });
 
@@ -204,9 +213,14 @@ export function RichTextEditor({
     </button>
   );
 
-  const aiActions: { action: RefineAction; label: string }[] = [
+  const aiActions: { action: RefineAction; label: string; requiresSelection?: boolean }[] = [
     { action: 'polish_formal', label: t.aiStudio.polishFormal },
     { action: 'fix_spelling_lao', label: t.aiStudio.fixSpellingLao },
+    {
+      action: 'rewrite_selection',
+      label: language === 'lo' ? 'ຂຽນຂໍ້ຄວາມທີ່ເລືອກໃໝ່' : 'Rewrite Selection',
+      requiresSelection: true,
+    },
     { action: 'shorten', label: t.aiStudio.shorten },
     { action: 'expand', label: t.aiStudio.expand },
     { action: 'translate_en', label: t.aiStudio.translateEn },
@@ -389,17 +403,36 @@ export function RichTextEditor({
             <Sparkles className="w-3.5 h-3.5" />
             Gemini AI:
           </span>
-          {aiActions.map((item) => (
-            <button
-              key={item.action}
-              type="button"
-              disabled={aiLoading}
-              onClick={() => onAiRefine(item.action)}
-              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              {item.label}
-            </button>
-          ))}
+          {aiActions.map((item) => {
+            const disabledForNoSel = Boolean(item.requiresSelection && !selectedText);
+            return (
+              <button
+                key={item.action}
+                type="button"
+                disabled={aiLoading || disabledForNoSel}
+                title={
+                  disabledForNoSel
+                    ? language === 'lo'
+                      ? 'ກະລຸນາທາສີເລືອກຂໍ້ຄວາມໃນເອກະສານກ່ອນ'
+                      : 'Highlight text in the editor first to rewrite a selection'
+                    : undefined
+                }
+                onClick={() =>
+                  onAiRefine(
+                    item.action,
+                    item.requiresSelection ? selectedText : selectedText || undefined
+                  )
+                }
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
+                  item.requiresSelection && selectedText
+                    ? 'bg-emerald-100 dark:bg-emerald-900/60 border-[var(--accent-primary)] text-[var(--accent-primary)] dark:text-emerald-300'
+                    : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
       )}
 

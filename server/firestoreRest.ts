@@ -144,9 +144,45 @@ export async function getFirestoreDocRest<T = Record<string, unknown>>(
   };
 }
 
+export async function listFirestoreCollectionRest<T = Record<string, unknown>>(
+  collectionPath: string,
+  idToken: string,
+  pageSize = 50
+): Promise<RestDocumentResult<T>[]> {
+  const url = `${getBaseUrl()}/${collectionPath.replace(/^\/+/, '')}?pageSize=${Math.min(200, Math.max(1, pageSize))}`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${idToken}` },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore LIST ${collectionPath} failed (${res.status}): ${errText}`);
+  }
+  const json = (await res.json()) as {
+    documents?: Array<{
+      fields?: Record<string, FirestoreValue>;
+      updateTime?: string;
+      createTime?: string;
+    }>;
+  };
+  return (json.documents || []).map((docItem) => {
+    const decoded: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(docItem.fields || {})) {
+      decoded[k] = decodeFirestoreValue(v);
+    }
+    return {
+      data: decoded as T,
+      updateTime: docItem.updateTime || '',
+      createTime: docItem.createTime || '',
+    };
+  });
+}
+
 export interface CommitWriteItem {
   docPath: string;
-  fields: Record<string, unknown>;
+  fields?: Record<string, unknown>;
+  deleteDoc?: boolean;
   updateMaskFields?: string[];
   serverTimestampFields?: string[];
   precondition?: {
@@ -164,10 +200,15 @@ export async function commitFirestoreWritesRest(
 
   const writes = items.map((item) => {
     const name = getDocumentResourceName(item.docPath);
+    if (item.deleteDoc) {
+      const write: Record<string, unknown> = { delete: name };
+      if (item.precondition) write.currentDocument = item.precondition;
+      return write;
+    }
     const write: Record<string, unknown> = {
       update: {
         name,
-        fields: encodeFirestoreFields(item.fields),
+        fields: encodeFirestoreFields(item.fields || {}),
       },
     };
     if (item.updateMaskFields && item.updateMaskFields.length > 0) {

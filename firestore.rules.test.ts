@@ -1,5 +1,5 @@
 /**
- * Security Rules Verification Spec for LHSE Smart Document AI V2.0
+ * Security Rules Verification Spec for LHSE Smart Document AI V3.0
  * Verifies adversarial payloads against DRAFT_firestore.rules / firestore.rules.
  */
 
@@ -8,7 +8,7 @@ export interface SecurityRuleTestCase {
   description: string;
   collectionPath: string;
   operation: 'create' | 'update' | 'delete' | 'list' | 'get';
-  actorRole?: 'unverified' | 'staff' | 'reviewer' | 'executive' | 'admin' | 'public';
+  actorRole?: 'unverified' | 'staff' | 'reviewer' | 'executive' | 'admin' | 'public' | 'suspended';
   payload?: Record<string, unknown>;
   expectedResult: 'PERMISSION_DENIED' | 'ALLOW';
 }
@@ -79,8 +79,8 @@ export const SECURITY_RULE_TEST_CASES: SecurityRuleTestCase[] = [
   },
   {
     id: 'DD-08',
-    description: 'Actor attempts to delete immutable audit log or revision snapshot',
-    collectionPath: 'documents/doc_1/auditLogs/log_1',
+    description: 'Actor attempts to delete immutable audit log, revision, or signedSnapshot',
+    collectionPath: 'signedSnapshots/sig_1',
     operation: 'delete',
     actorRole: 'admin',
     expectedResult: 'PERMISSION_DENIED',
@@ -134,6 +134,24 @@ export const SECURITY_RULE_TEST_CASES: SecurityRuleTestCase[] = [
     collectionPath: 'sequences/LHSE_EXEC_2026',
     operation: 'delete',
     actorRole: 'admin',
+    expectedResult: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-15',
+    description: 'Suspended account attempts document creation or mutation',
+    collectionPath: 'documents/doc_suspended_1',
+    operation: 'create',
+    actorRole: 'suspended',
+    payload: { id: 'doc_suspended_1', ownerId: 'u_susp', status: 'draft' },
+    expectedResult: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-16',
+    description: 'Optimistic version skip or replay on document update denied',
+    collectionPath: 'documents/doc_1',
+    operation: 'update',
+    actorRole: 'staff',
+    payload: { version: 999 },
     expectedResult: 'PERMISSION_DENIED',
   },
 ];

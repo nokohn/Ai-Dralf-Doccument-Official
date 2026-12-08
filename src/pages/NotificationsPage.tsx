@@ -20,7 +20,7 @@ export function NotificationsPage({
 }: NotificationsPageProps) {
   const { language, t } = useTheme();
   const navigate = useNavigate();
-  const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  const [filter, setFilter] = useState<'all' | 'unread' | 'deadlines'>('all');
   const [markingAll, setMarkingAll] = useState(false);
 
   const unreadCount = useMemo(
@@ -28,14 +28,22 @@ export function NotificationsPage({
     [notifications]
   );
 
+  const deadlineCount = useMemo(
+    () => notifications.filter((n) => n.type === 'deadline_reminder').length,
+    [notifications]
+  );
+
   const visibleList = useMemo(() => {
     if (filter === 'unread') return notifications.filter((n) => !n.read);
+    if (filter === 'deadlines') return notifications.filter((n) => n.type === 'deadline_reminder');
     return notifications;
   }, [notifications, filter]);
 
   const handleOpenItem = async (item: NotificationItem) => {
     if (!item.read) {
-      await markNotificationRead(item.id);
+      if (!item.id.startsWith('deadline_')) {
+        await markNotificationRead(item.id);
+      }
       onNotificationRead(item.id);
     }
     navigate(`/documents/${item.documentId}`);
@@ -45,7 +53,10 @@ export function NotificationsPage({
     if (unreadCount === 0) return;
     setMarkingAll(true);
     try {
-      await markAllNotificationsRead(notifications);
+      const firestoreUnread = notifications.filter((n) => !n.read && !n.id.startsWith('deadline_'));
+      if (firestoreUnread.length > 0) {
+        await markAllNotificationsRead(firestoreUnread);
+      }
       onAllRead();
       await showSuccessToast(
         language === 'lo' ? 'ໝາຍວ່າອ່ານແລ້ວທັງໝົດ' : 'All notifications marked as read'
@@ -79,7 +90,7 @@ export function NotificationsPage({
       </div>
 
       {/* Filter Tabs */}
-      <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-2 inline-flex gap-1">
+      <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-2 inline-flex flex-wrap gap-1">
         <button
           type="button"
           onClick={() => setFilter('all')}
@@ -101,6 +112,17 @@ export function NotificationsPage({
           }`}
         >
           {language === 'lo' ? 'ຍັງບໍ່ອ່ານ' : 'Unread'} ({unreadCount})
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilter('deadlines')}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+            filter === 'deadlines'
+              ? 'bg-[var(--accent-primary)] text-white'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+          }`}
+        >
+          {language === 'lo' ? 'ກຳນົດເວລາ' : 'Deadlines'} ({deadlineCount})
         </button>
       </div>
 

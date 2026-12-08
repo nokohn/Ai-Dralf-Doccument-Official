@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/securityAndWorkflow.test.ts",
+    "test:emulator": "tsx --test tests/firestore.rules.emulator.test.ts",
     "rules:lint": "eslint firestore.rules"
   },
   "dependencies": {

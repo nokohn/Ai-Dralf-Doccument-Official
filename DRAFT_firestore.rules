@@ -29,28 +29,37 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'nokohn@gmail.com';
-    }
-
-    function isAdmin() {
-      return isBootstrappedAdmin() || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
-    }
-
     function hasUserProfile() {
       return isVerified() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
+    function getUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveAccount() {
+      return !hasUserProfile() || !('active' in getUserDoc()) || getUserDoc().active == true;
+    }
+
     function getUserRole() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      return getUserDoc().role;
+    }
+
+    function isAdmin() {
+      return isVerified()
+        && isActiveAccount()
+        && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          || (hasUserProfile() && getUserRole() == 'admin')
+        );
     }
 
     function isPrivilegedReviewer() {
-      return isAdmin() || (hasUserProfile() && getUserRole() in ['reviewer', 'executive', 'admin']);
+      return isAdmin() || (hasUserProfile() && isActiveAccount() && getUserRole() in ['reviewer', 'executive', 'admin']);
     }
 
     function isExecutive() {
-      return isAdmin() || (hasUserProfile() && getUserRole() in ['executive', 'admin']);
+      return isAdmin() || (hasUserProfile() && isActiveAccount() && getUserRole() in ['executive', 'admin']);
     }
 
     function isAllowedDocType(t) {
@@ -98,7 +107,7 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // Validation Blueprints (Backward-compatible with V1 documents)
+    // Validation Blueprints
     // -------------------------------------------------------------------------
     function isValidUserProfile(data) {
       return data.keys().hasAll([
@@ -159,9 +168,11 @@ service cloud.firestore {
           'id', 'docNumber', 'title', 'titleEn', 'docType', 'language',
           'department', 'departmentId', 'recipient', 'references', 'contentHtml', 'summary', 'status',
           'priority', 'ownerId', 'ownerName', 'reviewerId', 'reviewerName',
-          'approverId', 'approverName', 'signatureHash', 'integrityProofType', 'signedAt',
+          'approverId', 'approverName', 'signatureHash', 'integrityProofType', 'signingKeyId',
+          'latestSignedSnapshotId', 'latestIssuedSnapshotId', 'signedAt',
           'signedByUid', 'signedByName', 'signingConsentAt',
           'registryCode', 'qrVerifyToken', 'issuedAt', 'revokedAt', 'revocationReason',
+          'retentionYears', 'dueDate', 'relatedDocumentIds',
           'templateId', 'templateVersion', 'version', 'confidentialAiApproved', 'marginConfig',
           'tags', 'aiAssisted', 'createdAt', 'updatedAt'
         ])
@@ -187,6 +198,9 @@ service cloud.firestore {
         && data.approverName is string && data.approverName.size() <= 120
         && data.signatureHash is string && data.signatureHash.size() <= 256
         && (!('integrityProofType' in data) || (data.integrityProofType is string && data.integrityProofType.size() <= 64))
+        && (!('signingKeyId' in data) || (data.signingKeyId is string && data.signingKeyId.size() <= 64))
+        && (!('latestSignedSnapshotId' in data) || (data.latestSignedSnapshotId is string && data.latestSignedSnapshotId.size() <= 128))
+        && (!('latestIssuedSnapshotId' in data) || (data.latestIssuedSnapshotId is string && data.latestIssuedSnapshotId.size() <= 128))
         && data.signedAt is string && data.signedAt.size() <= 64
         && (!('signedByUid' in data) || (data.signedByUid is string && data.signedByUid.size() <= 128))
         && (!('signedByName' in data) || (data.signedByName is string && data.signedByName.size() <= 120))
@@ -196,6 +210,9 @@ service cloud.firestore {
         && (!('issuedAt' in data) || (data.issuedAt is string && data.issuedAt.size() <= 64))
         && (!('revokedAt' in data) || (data.revokedAt is string && data.revokedAt.size() <= 64))
         && (!('revocationReason' in data) || (data.revocationReason is string && data.revocationReason.size() <= 1000))
+        && (!('retentionYears' in data) || (data.retentionYears is number && data.retentionYears >= 1 && data.retentionYears <= 99))
+        && (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 64))
+        && (!('relatedDocumentIds' in data) || (data.relatedDocumentIds is list && data.relatedDocumentIds.size() <= 20))
         && (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 128))
         && (!('templateVersion' in data) || (data.templateVersion is number && data.templateVersion >= 1))
         && (!('version' in data) || (data.version is number && data.version >= 1))
@@ -205,6 +222,42 @@ service cloud.firestore {
         && data.aiAssisted is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidImmutableSnapshot(data) {
+      return data.keys().hasAll([
+          'id', 'snapshotType', 'documentId', 'docNumber', 'registryCode',
+          'title', 'docType', 'department', 'contentHtml', 'version',
+          'signerUid', 'signerName', 'signedAt', 'signingKeyId',
+          'contentDigest', 'signatureHash', 'integrityProofType', 'qrVerifyToken', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'snapshotType', 'documentId', 'docNumber', 'registryCode',
+          'title', 'titleEn', 'docType', 'language', 'department', 'recipient',
+          'references', 'contentHtml', 'summary', 'version',
+          'signerUid', 'signerName', 'signedAt', 'signingConsentAt',
+          'issuedAt', 'issuedByUid', 'issuedByName', 'signingKeyId',
+          'contentDigest', 'signatureHash', 'integrityProofType', 'qrVerifyToken', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.snapshotType in ['signed', 'issued']
+        && isValidId(data.documentId)
+        && data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 64
+        && data.registryCode is string && data.registryCode.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && isAllowedDocType(data.docType)
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && data.contentHtml is string && data.contentHtml.size() >= 1 && data.contentHtml.size() <= 120000
+        && data.version is number && data.version >= 1
+        && isValidId(data.signerUid)
+        && data.signerName is string && data.signerName.size() >= 1 && data.signerName.size() <= 120
+        && data.signedAt is string && data.signedAt.size() >= 1 && data.signedAt.size() <= 64
+        && data.signingKeyId is string && data.signingKeyId.size() >= 1 && data.signingKeyId.size() <= 64
+        && data.contentDigest is string && data.contentDigest.size() >= 32 && data.contentDigest.size() <= 128
+        && data.signatureHash is string && data.signatureHash.size() >= 32 && data.signatureHash.size() <= 256
+        && data.integrityProofType == 'HMAC-SHA256-INTEGRITY-PROOF'
+        && data.qrVerifyToken is string && data.qrVerifyToken.size() >= 12 && data.qrVerifyToken.size() <= 128
+        && data.createdAt is timestamp;
     }
 
     function isValidAuditLog(data) {
@@ -276,7 +329,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'nameLo', 'nameEn', 'docType', 'department', 'defaultRecipient',
           'structureHtml', 'descriptionLo', 'descriptionEn',
-          'placeholders', 'requiredFields', 'version', 'published', 'archived',
+          'placeholders', 'requiredFields', 'version', 'published', 'archived', 'isSample',
           'createdBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -293,6 +346,7 @@ service cloud.firestore {
         && (!('version' in data) || (data.version is number && data.version >= 1))
         && (!('published' in data) || data.published is bool)
         && (!('archived' in data) || data.archived is bool)
+        && (!('isSample' in data) || data.isSample is bool)
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -314,7 +368,7 @@ service cloud.firestore {
         && data.type in [
           'review_requested', 'approval_requested', 'signature_requested',
           'approved', 'signed', 'returned_for_revision', 'rejected',
-          'registered', 'issued', 'revoked'
+          'registered', 'issued', 'revoked', 'deadline_reminder'
         ]
         && (!('dedupeKey' in data) || (data.dedupeKey is string && data.dedupeKey.size() <= 160))
         && data.messageLo is string && data.messageLo.size() >= 1 && data.messageLo.size() <= 500
@@ -331,7 +385,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'orgNameLo', 'orgNameEn', 'orgShortCode',
           'defaultAiModel', 'defaultLanguage', 'docNumberPrefix', 'docNumberFormat',
-          'fiscalYear', 'allowConfidentialAi', 'defaultMargins', 'updatedBy', 'updatedAt'
+          'fiscalYear', 'allowConfidentialAi', 'defaultRetentionYears', 'backupScheduleNotes',
+          'defaultMargins', 'updatedBy', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.defaultAiModel is string && data.defaultAiModel.size() >= 1 && data.defaultAiModel.size() <= 64
@@ -339,6 +394,7 @@ service cloud.firestore {
         && data.docNumberPrefix is string && data.docNumberPrefix.size() >= 1 && data.docNumberPrefix.size() <= 24
         && data.fiscalYear is string && data.fiscalYear.size() >= 4 && data.fiscalYear.size() <= 16
         && (!('allowConfidentialAi' in data) || data.allowConfidentialAi is bool)
+        && (!('defaultRetentionYears' in data) || (data.defaultRetentionYears is number && data.defaultRetentionYears >= 1 && data.defaultRetentionYears <= 99))
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
     }
@@ -361,20 +417,36 @@ service cloud.firestore {
           'verificationStatus', 'revocationStatus', 'integrityProofType', 'isConfidential', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'token', 'docNumber', 'registryCode', 'issuingOrg', 'department', 'docType',
+          'token', 'documentId', 'signedSnapshotId', 'issuedSnapshotId',
+          'docNumber', 'registryCode', 'issuingOrg', 'department', 'docType',
           'issueDate', 'signedAt', 'verificationStatus', 'revocationStatus',
-          'revokedAt', 'revocationReason', 'integrityProofType', 'isConfidential', 'updatedAt'
+          'revokedAt', 'revocationReason', 'supersededByToken',
+          'signingKeyId', 'contentDigest', 'signatureHash', 'signerUid',
+          'integrityProofType', 'isConfidential', 'updatedAt'
         ])
         && isValidId(data.token) && data.token.size() >= 12
         && data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 64
         && data.issuingOrg is string && data.issuingOrg.size() >= 1 && data.issuingOrg.size() <= 200
         && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
         && isAllowedDocType(data.docType)
-        && data.verificationStatus in ['valid', 'revoked', 'pending']
+        && data.verificationStatus in ['valid', 'revoked', 'pending', 'superseded']
         && data.revocationStatus in ['active', 'revoked']
         && data.integrityProofType is string && data.integrityProofType.size() <= 64
         && data.isConfidential is bool
         && data.updatedAt is timestamp;
+    }
+
+    function canReadDocData(data) {
+      return isActiveAccount() && (
+        data.ownerId == request.auth.uid
+        || data.reviewerId == request.auth.uid
+        || data.approverId == request.auth.uid
+        || isExecutive()
+        || (data.priority != 'confidential' && (
+          data.status in ['approved', 'signed', 'registered', 'issued', 'archived']
+          || isPrivilegedReviewer()
+        ))
+      );
     }
 
     // -------------------------------------------------------------------------
@@ -398,9 +470,9 @@ service cloud.firestore {
         && isValidUserProfile(incoming())
         && incoming().uid == userId
         && request.auth.uid == userId
+        && incoming().role == 'staff'
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (incoming().role == 'staff' || isBootstrappedAdmin());
+        && incoming().updatedAt == request.time;
       allow update: if isVerified()
         && isValidId(userId)
         && isValidUserProfile(incoming())
@@ -410,6 +482,7 @@ service cloud.firestore {
         && (
           isAdmin() || (
             request.auth.uid == userId
+            && isActiveAccount()
             && incoming().role == existing().role
             && incoming().email == existing().email
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -423,14 +496,14 @@ service cloud.firestore {
 
     match /userDirectory/{userId} {
       allow get: if isVerified() && isValidId(userId);
-      allow list: if isVerified() && (isAdmin() || resource.data.role in ['staff', 'reviewer', 'executive', 'admin']);
+      allow list: if isVerified() && isActiveAccount() && (isAdmin() || resource.data.role in ['staff', 'reviewer', 'executive', 'admin']);
       allow create: if isVerified()
         && isValidId(userId)
         && isValidDirectoryEntry(incoming())
         && incoming().uid == userId
         && (request.auth.uid == userId || isAdmin())
         && incoming().updatedAt == request.time
-        && (incoming().role == 'staff' || isBootstrappedAdmin() || isAdmin());
+        && (incoming().role == 'staff' || isAdmin());
       allow update: if isVerified()
         && isValidId(userId)
         && isValidDirectoryEntry(incoming())
@@ -439,6 +512,7 @@ service cloud.firestore {
         && (
           isAdmin() || (
             request.auth.uid == userId
+            && isActiveAccount()
             && incoming().role == existing().role
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'department', 'departmentId', 'position', 'updatedAt'
@@ -449,21 +523,11 @@ service cloud.firestore {
     }
 
     match /documents/{documentId} {
-      function canReadDocData(data) {
-        return data.ownerId == request.auth.uid
-          || data.reviewerId == request.auth.uid
-          || data.approverId == request.auth.uid
-          || isExecutive()
-          || (data.priority != 'confidential' && (
-            data.status in ['approved', 'signed', 'registered', 'issued', 'archived']
-            || isPrivilegedReviewer()
-          ));
-      }
-
       allow get: if isVerified() && isValidId(documentId) && canReadDocData(existing());
       allow list: if isVerified() && canReadDocData(resource.data);
 
       allow create: if isVerified()
+        && isActiveAccount()
         && isValidId(documentId)
         && isValidOfficialDocument(incoming())
         && incoming().id == documentId
@@ -475,12 +539,14 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow update: if isVerified()
+        && isActiveAccount()
         && isValidId(documentId)
         && isValidOfficialDocument(incoming())
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (!('version' in existing()) || incoming().version == existing().version + 1)
         && (
           // Signed / Registered / Issued / Archived / Revoked content is strictly immutable
           !(existing().status in ['signed', 'registered', 'issued', 'archived', 'revoked'])
@@ -501,14 +567,15 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'titleEn', 'docType', 'language', 'department', 'departmentId',
               'recipient', 'references', 'contentHtml', 'summary', 'priority',
-              'confidentialAiApproved', 'marginConfig', 'version', 'tags', 'aiAssisted', 'updatedAt'
+              'confidentialAiApproved', 'marginConfig', 'version', 'tags', 'aiAssisted',
+              'dueDate', 'retentionYears', 'relatedDocumentIds', 'updatedAt'
             ])
           )
           || (
             // Owner submits draft or resubmits returned document
             existing().ownerId == request.auth.uid
             && existing().status in ['draft', 'returned_for_revision', 'rejected']
-            && incoming().status in ['submitted', 'pending_review', 'pending_approval']
+            && incoming().status in ['submitted', 'pending_review']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'reviewerId', 'reviewerName', 'approverId', 'approverName', 'version', 'updatedAt'
             ])
@@ -529,6 +596,7 @@ service cloud.firestore {
             && incoming().status in ['approved', 'pending_signature', 'signed', 'returned_for_revision', 'rejected']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'approverId', 'approverName', 'signatureHash', 'integrityProofType',
+              'signingKeyId', 'latestSignedSnapshotId',
               'signedAt', 'signedByUid', 'signedByName', 'signingConsentAt',
               'qrVerifyToken', 'version', 'updatedAt'
             ])
@@ -539,7 +607,9 @@ service cloud.firestore {
             && existing().status in ['approved', 'pending_signature', 'signed', 'registered', 'issued']
             && incoming().status in ['pending_signature', 'registered', 'issued', 'archived']
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'docNumber', 'registryCode', 'qrVerifyToken', 'issuedAt', 'version', 'updatedAt'
+              'status', 'docNumber', 'registryCode', 'qrVerifyToken',
+              'latestIssuedSnapshotId', 'signingKeyId', 'signatureHash', 'integrityProofType',
+              'issuedAt', 'retentionYears', 'relatedDocumentIds', 'version', 'updatedAt'
             ])
           )
           || (
@@ -554,6 +624,7 @@ service cloud.firestore {
         );
 
       allow delete: if isVerified()
+        && isActiveAccount()
         && isValidId(documentId)
         && (isAdmin() || (existing().ownerId == request.auth.uid && existing().status == 'draft'));
 
@@ -568,6 +639,7 @@ service cloud.firestore {
           && canReadDocData(get(/databases/$(database)/documents/documents/$(documentId)).data)
           && resource.data.documentId == documentId;
         allow create: if isVerified()
+          && isActiveAccount()
           && isValidId(documentId)
           && isValidId(logId)
           && isValidAuditLog(incoming())
@@ -590,6 +662,7 @@ service cloud.firestore {
           && canReadDocData(get(/databases/$(database)/documents/documents/$(documentId)).data)
           && resource.data.documentId == documentId;
         allow create: if isVerified()
+          && isActiveAccount()
           && isValidId(documentId)
           && isValidId(revisionId)
           && isValidRevision(incoming())
@@ -612,6 +685,7 @@ service cloud.firestore {
           && canReadDocData(get(/databases/$(database)/documents/documents/$(documentId)).data)
           && resource.data.documentId == documentId;
         allow create: if isVerified()
+          && isActiveAccount()
           && isValidId(documentId)
           && isValidId(attachmentId)
           && isValidAttachment(incoming())
@@ -628,10 +702,57 @@ service cloud.firestore {
       }
     }
 
+    match /signedSnapshots/{snapshotId} {
+      allow get: if isVerified()
+        && isValidId(snapshotId)
+        && exists(/databases/$(database)/documents/documents/$(existing().documentId))
+        && canReadDocData(get(/databases/$(database)/documents/documents/$(existing().documentId)).data);
+      allow list: if isExecutive();
+      allow create: if isExecutive()
+        && isValidId(snapshotId)
+        && isValidImmutableSnapshot(incoming())
+        && incoming().id == snapshotId
+        && incoming().snapshotType == 'signed'
+        && incoming().signerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/documents/$(incoming().documentId));
+      allow update, delete: if false;
+    }
+
+    match /issuedSnapshots/{snapshotId} {
+      allow get: if isVerified()
+        && isValidId(snapshotId)
+        && exists(/databases/$(database)/documents/documents/$(existing().documentId))
+        && canReadDocData(get(/databases/$(database)/documents/documents/$(existing().documentId)).data);
+      allow list: if isPrivilegedReviewer();
+      allow create: if isPrivilegedReviewer()
+        && isValidId(snapshotId)
+        && isValidImmutableSnapshot(incoming())
+        && incoming().id == snapshotId
+        && incoming().snapshotType == 'issued'
+        && incoming().issuedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/documents/$(incoming().documentId));
+      allow update, delete: if false;
+    }
+
+    match /idempotencyKeys/{keyId} {
+      allow get: if isVerified() && isValidId(keyId) && existing().actorUid == request.auth.uid;
+      allow list: if false;
+      allow create: if isVerified()
+        && isActiveAccount()
+        && isValidId(keyId)
+        && incoming().id == keyId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
     match /templates/{templateId} {
       allow get: if isVerified() && isValidId(templateId);
       allow list: if isVerified() && isAllowedDocType(resource.data.docType);
       allow create: if isVerified()
+        && isActiveAccount()
         && isValidId(templateId)
         && isValidTemplate(incoming())
         && incoming().id == templateId
@@ -639,6 +760,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerified()
+        && isActiveAccount()
         && isValidId(templateId)
         && isValidTemplate(incoming())
         && (isAdmin() || existing().createdBy == request.auth.uid)
@@ -648,7 +770,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'nameLo', 'nameEn', 'docType', 'department', 'defaultRecipient',
           'structureHtml', 'descriptionLo', 'descriptionEn',
-          'placeholders', 'requiredFields', 'version', 'published', 'archived', 'updatedAt'
+          'placeholders', 'requiredFields', 'version', 'published', 'archived', 'isSample', 'updatedAt'
         ]);
       allow delete: if isVerified()
         && isValidId(templateId)
@@ -662,6 +784,7 @@ service cloud.firestore {
       allow list: if isVerified()
         && (resource.data.recipientId == request.auth.uid || isAdmin());
       allow create: if isVerified()
+        && isActiveAccount()
         && isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().id == notificationId
@@ -728,6 +851,23 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin() && isValidId(deptId);
     }
 
+    match /divisions/{divId} {
+      allow get: if isVerified() && isValidId(divId);
+      allow list: if isVerified() && resource.data.active in [true, false];
+      allow create, update, delete: if isAdmin() && isValidId(divId);
+    }
+
+    match /positions/{posId} {
+      allow get: if isVerified() && isValidId(posId);
+      allow list: if isVerified() && resource.data.active in [true, false];
+      allow create, update, delete: if isAdmin() && isValidId(posId);
+    }
+
+    match /employees/{empId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(empId);
+    }
+
     match /stamps/{stampId} {
       allow get: if isVerified() && isValidId(stampId);
       allow list: if isVerified() && resource.data.active in [true, false];
@@ -738,6 +878,16 @@ service cloud.firestore {
       allow get: if isVerified() && isValidId(configId);
       allow list: if isVerified() && resource.data.requireExecutiveConsentForProof in [true, false];
       allow create, update, delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /adminAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

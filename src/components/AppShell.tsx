@@ -104,7 +104,9 @@ export function AppShell({
 
   const handleNotificationClick = async (item: NotificationItem) => {
     if (!item.read) {
-      await markNotificationRead(item.id);
+      if (!item.id.startsWith('deadline_')) {
+        await markNotificationRead(item.id);
+      }
       onNotificationRead(item.id);
     }
     setNotifOpen(false);
@@ -112,7 +114,10 @@ export function AppShell({
   };
 
   const handleMarkAllRead = async () => {
-    await markAllNotificationsRead(notifications);
+    const firestoreUnread = notifications.filter((n) => !n.read && !n.id.startsWith('deadline_'));
+    if (firestoreUnread.length > 0) {
+      await markAllNotificationsRead(firestoreUnread);
+    }
     onAllNotificationsRead();
   };
 
@@ -138,7 +143,7 @@ export function AppShell({
                   LHSE Smart Doc
                 </p>
                 <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
-                  V2.0 · Lao PDR
+                  V3.0 · Lao PDR
                 </p>
               </div>
             )}
@@ -470,7 +475,7 @@ export function AppShell({
             <div className="space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
                 <span className="text-sm font-bold text-gray-900 dark:text-white">
-                  LHSE Smart Doc V2.0
+                  LHSE Smart Doc V3.0
                 </span>
                 <button
                   type="button"

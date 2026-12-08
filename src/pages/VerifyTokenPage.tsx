@@ -187,7 +187,7 @@ export function VerifyTokenPage() {
                   <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
                     {language === 'lo'
                       ? 'ຢັ້ງຢືນດ້ວຍລະຫັດກວດສອບຄວາມສົມບູນ HMAC-SHA256 ຈາກເຊີບເວີ LHSE'
-                      : 'Authenticated via server-side HMAC-SHA256 cryptographic integrity proof.'}
+                      : 'Authenticated via server-side constant-time HMAC-SHA256 cryptographic integrity proof.'}
                   </p>
                 </div>
               </div>
@@ -207,6 +207,57 @@ export function VerifyTokenPage() {
                       Revoked: {formatDateVientiane(result.revokedAt)}
                     </p>
                   )}
+                </div>
+              </div>
+            ) : result.verificationStatus === 'superseded' ? (
+              <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900">
+                <AlertTriangle className="w-6 h-6 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1.5">
+                  <h2 className="text-base font-bold text-amber-900 dark:text-amber-200">
+                    {language === 'lo' ? 'ລະຫັດ Token ນີ້ຖືກແທນທີ່ດ້ວຍສະບັບໃໝ່ (SUPERSEDED)' : 'Verification Token Superseded'}
+                  </h2>
+                  <p className="text-xs text-amber-800 dark:text-amber-300">
+                    {language === 'lo'
+                      ? 'ມີການອອກລະຫັດຢັ້ງຢືນສະບັບໃໝ່ແທນທີ່ສະບັບນີ້ແລ້ວ.'
+                      : 'A newer official issuance replaced this verification token.'}
+                  </p>
+                  {result.supersededByToken && (
+                    <Link
+                      to={`/verify/${encodeURIComponent(result.supersededByToken)}`}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 underline"
+                    >
+                      {language === 'lo' ? 'ກວດສອບສະບັບຫຼ້າສຸດ' : 'Inspect Latest Replacement Token'} →
+                    </Link>
+                  )}
+                </div>
+              </div>
+            ) : result.verificationStatus === 'not_officially_issued' || result.verificationStatus === 'pending' ? (
+              <div className="flex items-start gap-3 p-4 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900">
+                <AlertTriangle className="w-6 h-6 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                <div>
+                  <h2 className="text-base font-bold text-blue-900 dark:text-blue-200">
+                    {language === 'lo' ? 'ຍັງບໍ່ທັນອອກເລກທະບຽນທາງການ (Pending Issuance)' : 'Not Officially Issued Yet'}
+                  </h2>
+                  <p className="text-xs text-blue-800 dark:text-blue-300 mt-0.5">
+                    {language === 'lo'
+                      ? 'ເອກະສານນີ້ຍັງຢູ່ໃນຂັ້ນຕອນພາຍໃນ ຍັງບໍ່ໄດ້ຮັບການອອກເອກະສານທາງການ.'
+                      : 'This document is in internal signing/registry workflow and has not been officially issued.'}
+                  </p>
+                </div>
+              </div>
+            ) : result.verificationStatus === 'integrity_check_failed' ? (
+              <div className="flex items-start gap-3 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900">
+                <ShieldAlert className="w-6 h-6 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                <div>
+                  <h2 className="text-base font-bold text-red-900 dark:text-red-200">
+                    {language === 'lo' ? 'ການກວດສອບຫຼັກຖານຄວາມສົມບູນບໍ່ຜ່ານ (INTEGRITY CHECK FAILED)' : 'Cryptographic Integrity Check Failed'}
+                  </h2>
+                  <p className="text-xs text-red-800 dark:text-red-300 mt-0.5">
+                    {result.error ||
+                      (language === 'lo'
+                        ? 'ຫຼັກຖານ HMAC-SHA256 ບໍ່ກົງກັບຂໍ້ມູນທີ່ເຊີບເວີບັນທຶກໄວ້.'
+                        : 'Stored HMAC-SHA256 proof failed server verification.')}
+                  </p>
                 </div>
               </div>
             ) : (
@@ -239,7 +290,10 @@ export function VerifyTokenPage() {
             )}
 
             {/* Verification Metadata Table */}
-            {(result.verificationStatus === 'valid' || result.verificationStatus === 'revoked') && (
+            {(result.verificationStatus === 'valid' ||
+              result.verificationStatus === 'revoked' ||
+              result.verificationStatus === 'superseded' ||
+              result.verificationStatus === 'not_officially_issued') && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2 border-t border-gray-100 dark:border-gray-800">
                 <div className="p-3 rounded-xl bg-[#F4F7F5] dark:bg-gray-800/70">
                   <p className="text-gray-500 dark:text-gray-400">
@@ -286,11 +340,14 @@ export function VerifyTokenPage() {
 
                 <div className="p-3 rounded-xl bg-[#F4F7F5] dark:bg-gray-800/70">
                   <p className="text-gray-500 dark:text-gray-400">
-                    {language === 'lo' ? 'ປະເພດຫຼັກຖານຄວາມສົມບູນ' : 'Integrity Proof Type'}
+                    {language === 'lo' ? 'ປະເພດຫຼັກຖານຄວາມສົມບູນ' : 'Integrity Proof & Key'}
                   </p>
-                  <p className="font-mono font-semibold text-gray-900 dark:text-white mt-0.5 inline-flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                  <p className="font-mono font-semibold text-gray-900 dark:text-white mt-0.5 inline-flex items-center gap-1 flex-wrap">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
                     <span>{result.integrityProofType || 'HMAC-SHA256-INTEGRITY-PROOF'}</span>
+                    {result.signingKeyId && (
+                      <span className="text-[10px] text-gray-500">({result.signingKeyId})</span>
+                    )}
                   </p>
                 </div>
               </div>

@@ -15,12 +15,18 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { DOCUMENT_TYPE_IDS } from '../config/documentTypes';
-import {
-  canExecuteTransition,
-  isImmutableStatus,
-  type DocumentStatus,
-} from '../config/workflowMatrix';
+import { isImmutableStatus, type DocumentStatus } from '../config/workflowMatrix';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  deleteDepartmentApi,
+  deleteStampApi,
+  requestWorkflowTransition,
+  saveDepartmentApi,
+  saveOrgSettingsApi,
+  saveStampApi,
+  saveWorkflowConfigApi,
+  updateUserRoleApi,
+} from '../services/aiClient';
 import type {
   DepartmentRecord,
   DigitalStampRecord,
@@ -61,7 +67,11 @@ export interface IDocumentRepository {
       | 'marginConfig'
       | 'tags'
       | 'aiAssisted'
-    >,
+    > & {
+      dueDate?: string;
+      retentionYears?: number;
+      relatedDocumentIds?: string[];
+    },
     auditContext?: {
       actorId: string;
       actorName: string;
@@ -78,6 +88,7 @@ export interface IDocumentRepository {
     options?: {
       actorRole?: UserRole;
       expectedVersion?: number;
+      idempotencyKey?: string;
       notification?: Omit<NotificationItem, 'createdAt'>;
     }
   ): Promise<number>;
@@ -138,8 +149,22 @@ export class FirestoreDocumentRepository implements IDocumentRepository {
 
       const [ownSnap, publicIssuedSnap] = await Promise.all([
         getDocs(query(docsRef, where('ownerId', '==', uid), limit(60))),
-        getDocs(query(docsRef, where('status', 'in', ['registered', 'issued', 'archived']), where('priority', 'in', ['normal', 'urgent']), limit(40))).catch(
-          async () => getDocs(query(docsRef, where('status', '==', 'registered'), where('priority', 'in', ['normal', 'urgent']), limit(30)))
+        getDocs(
+          query(
+            docsRef,
+            where('status', 'in', ['registered', 'issued', 'archived']),
+            where('priority', 'in', ['normal', 'urgent']),
+            limit(40)
+          )
+        ).catch(async () =>
+          getDocs(
+            query(
+              docsRef,
+              where('status', '==', 'registered'),
+              where('priority', 'in', ['normal', 'urgent']),
+              limit(30)
+            )
+          )
         ),
       ]);
 
@@ -201,6 +226,12 @@ export class FirestoreDocumentRepository implements IDocumentRepository {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
+      if (docData.dueDate) {
+        sanitized.dueDate = clampString(docData.dueDate, 64);
+      }
+      if (docData.retentionYears) {
+        sanitized.retentionYears = Math.min(99, Math.max(1, Number(docData.retentionYears)));
+      }
       if (docData.templateId) {
         sanitized.templateId = clampString(docData.templateId, 128);
         sanitized.templateVersion = Math.max(1, Number(docData.templateVersion || 1));
@@ -264,7 +295,11 @@ export class FirestoreDocumentRepository implements IDocumentRepository {
       | 'marginConfig'
       | 'tags'
       | 'aiAssisted'
-    >,
+    > & {
+      dueDate?: string;
+      retentionYears?: number;
+      relatedDocumentIds?: string[];
+    },
     auditContext?: {
       actorId: string;
       actorName: string;
@@ -315,6 +350,15 @@ export class FirestoreDocumentRepository implements IDocumentRepository {
           aiAssisted: Boolean(patch.aiAssisted),
           updatedAt: serverTimestamp(),
         };
+        if (patch.dueDate !== undefined) {
+          updatePayload.dueDate = clampString(patch.dueDate, 64);
+        }
+        if (patch.retentionYears !== undefined) {
+          updatePayload.retentionYears = Math.min(99, Math.max(1, Number(patch.retentionYears)));
+        }
+        if (patch.relatedDocumentIds !== undefined) {
+          updatePayload.relatedDocumentIds = patch.relatedDocumentIds.slice(0, 20);
+        }
         if (patch.marginConfig) {
           updatePayload.marginConfig = patch.marginConfig;
         }
@@ -358,6 +402,11 @@ export class FirestoreDocumentRepository implements IDocumentRepository {
     }
   }
 
+  /**
+   * Server-Authoritative Workflow Transition:
+   * Delegates all status transitions to POST /api/documents/:id/transition
+   * so workflowConfigs rules, self-review guards, and audit logs are enforced server-side.
+   */
   async transitionStatus(
     documentId: string,
     patch: Partial<OfficialDocument> & { status: DocumentStatus },
@@ -365,91 +414,22 @@ export class FirestoreDocumentRepository implements IDocumentRepository {
     options?: {
       actorRole?: UserRole;
       expectedVersion?: number;
+      idempotencyKey?: string;
       notification?: Omit<NotificationItem, 'createdAt'>;
     }
   ): Promise<number> {
-    const path = `documents/${documentId}`;
-    try {
-      const nextVersion = await runTransaction(db, async (tx) => {
-        const docRef = doc(db, 'documents', documentId);
-        const snap = await tx.get(docRef);
-        if (!snap.exists()) {
-          throw new Error('Document not found.');
-        }
-        const existing = snap.data() as OfficialDocument;
-        const currentVersion = Number(existing.version || 1);
-        if (options?.expectedVersion !== undefined && options.expectedVersion !== currentVersion) {
-          throw new Error(
-            `Version conflict: document changed to v${currentVersion}. Reload before transitioning.`
-          );
-        }
-
-        if (options?.actorRole) {
-          const check = canExecuteTransition({
-            from: existing.status,
-            to: patch.status,
-            actorUid: audit.actorId,
-            actorRole: options.actorRole,
-            docOwnerId: existing.ownerId,
-            assignedReviewerId: existing.reviewerId,
-            assignedApproverId: existing.approverId,
-          });
-          if (!check.allowed) {
-            throw new Error(check.reason || 'Transition not permitted.');
-          }
-        }
-
-        const updatedVersion = currentVersion + 1;
-        const updatePayload: Record<string, unknown> = {
-          status: patch.status,
-          version: updatedVersion,
-          updatedAt: serverTimestamp(),
-        };
-        if (patch.reviewerId !== undefined) updatePayload.reviewerId = clampString(patch.reviewerId, 128);
-        if (patch.reviewerName !== undefined) updatePayload.reviewerName = clampString(patch.reviewerName, 120);
-        if (patch.approverId !== undefined) updatePayload.approverId = clampString(patch.approverId, 128);
-        if (patch.approverName !== undefined) updatePayload.approverName = clampString(patch.approverName, 120);
-        if (patch.signatureHash !== undefined) updatePayload.signatureHash = clampString(patch.signatureHash, 256);
-        if (patch.signedAt !== undefined) updatePayload.signedAt = clampString(patch.signedAt, 64);
-        if (patch.registryCode !== undefined) updatePayload.registryCode = clampString(patch.registryCode, 64);
-        if (patch.qrVerifyToken !== undefined) updatePayload.qrVerifyToken = clampString(patch.qrVerifyToken, 128);
-
-        tx.update(docRef, updatePayload);
-
-        tx.set(doc(db, 'documents', documentId, 'auditLogs', audit.id), {
-          id: clampString(audit.id, 128),
-          documentId: clampString(documentId, 128),
-          action: clampString(audit.action, 64),
-          actorId: clampString(audit.actorId, 128),
-          actorName: clampString(audit.actorName, 120),
-          fromStatus: clampString(existing.status, 40),
-          toStatus: clampString(patch.status, 40),
-          comment: clampString(audit.comment, 1000),
-          createdAt: serverTimestamp(),
-        });
-
-        if (options?.notification && options.notification.recipientId !== audit.actorId) {
-          const notif = options.notification;
-          tx.set(doc(db, 'notifications', notif.id), {
-            id: clampString(notif.id, 128),
-            recipientId: clampString(notif.recipientId, 128),
-            documentId: clampString(notif.documentId, 128),
-            docTitle: clampString(notif.docTitle, 300),
-            type: notif.type,
-            dedupeKey: clampString(notif.dedupeKey || `${patch.status}:${documentId}:v${updatedVersion}`, 160),
-            messageLo: clampString(notif.messageLo, 500),
-            messageEn: clampString(notif.messageEn, 500),
-            read: false,
-            createdAt: serverTimestamp(),
-          });
-        }
-
-        return updatedVersion;
-      });
-      return nextVersion;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, path);
-    }
+    const res = await requestWorkflowTransition(documentId, {
+      toStatus: patch.status,
+      comment: audit.comment,
+      reviewerId: patch.reviewerId,
+      reviewerName: patch.reviewerName,
+      approverId: patch.approverId,
+      approverName: patch.approverName,
+      expectedVersion: options?.expectedVersion,
+      idempotencyKey:
+        options?.idempotencyKey || `${documentId}_${patch.status}_${options?.expectedVersion || 'latest'}`,
+    });
+    return res.version;
   }
 
   async deleteDraft(documentId: string): Promise<void> {
@@ -524,6 +504,41 @@ export class FirestoreDocumentRepository implements IDocumentRepository {
 
 export const documentRepo: IDocumentRepository = new FirestoreDocumentRepository();
 
+// Archive Retention & Related Docs Metadata Update (privileged reviewers/executives/admins)
+export async function updateArchiveMetadata(
+  documentId: string,
+  patch: { retentionYears?: number; relatedDocumentIds?: string[]; expectedVersion?: number }
+): Promise<number> {
+  const path = `documents/${documentId}`;
+  try {
+    return await runTransaction(db, async (tx) => {
+      const docRef = doc(db, 'documents', documentId);
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) throw new Error('Document not found.');
+      const existing = snap.data() as OfficialDocument;
+      const currentVersion = Number(existing.version || 1);
+      if (patch.expectedVersion !== undefined && patch.expectedVersion !== currentVersion) {
+        throw new Error('Version conflict detected. Reload document.');
+      }
+      const nextVersion = currentVersion + 1;
+      const payload: Record<string, unknown> = {
+        version: nextVersion,
+        updatedAt: serverTimestamp(),
+      };
+      if (patch.retentionYears !== undefined) {
+        payload.retentionYears = Math.min(99, Math.max(1, Number(patch.retentionYears)));
+      }
+      if (patch.relatedDocumentIds !== undefined) {
+        payload.relatedDocumentIds = patch.relatedDocumentIds.slice(0, 20);
+      }
+      tx.update(docRef, payload);
+      return nextVersion;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 // Supporting Collection Helpers
 export async function listTemplates(): Promise<DocumentTemplate[]> {
   const path = 'templates';
@@ -561,6 +576,7 @@ export async function createTemplate(tpl: Omit<DocumentTemplate, 'createdAt' | '
       version: Math.max(1, Number(tpl.version || 1)),
       published: tpl.published ?? true,
       archived: tpl.archived ?? false,
+      isSample: tpl.isSample ?? false,
       createdBy: clampString(tpl.createdBy, 128),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -588,6 +604,7 @@ export async function updateTemplate(
       | 'version'
       | 'published'
       | 'archived'
+      | 'isSample'
     >
   >
 ): Promise<void> {
@@ -705,26 +722,25 @@ export async function getOrgSettings(): Promise<OrgSettings | null> {
 }
 
 export async function saveOrgSettings(settings: Omit<OrgSettings, 'updatedAt'>): Promise<void> {
-  const path = `orgSettings/${settings.id}`;
-  try {
-    await setDoc(doc(db, 'orgSettings', settings.id), {
-      ...settings,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  await saveOrgSettingsApi({
+    id: settings.id,
+    orgNameLo: settings.orgNameLo || 'ບໍລິສັດ ລັດວິສາຫະກິດ ຖືຮຸ້ນລາວ (LHSE)',
+    orgNameEn: settings.orgNameEn || 'Lao Holding State Enterprise (LHSE)',
+    orgShortCode: settings.orgShortCode || 'LHSE',
+    defaultAiModel: settings.defaultAiModel || 'gemini-4-hydrogen',
+    defaultLanguage: settings.defaultLanguage || 'lo',
+    docNumberPrefix: settings.docNumberPrefix || 'LHSE',
+    docNumberFormat: settings.docNumberFormat || '{PREFIX}-{DEPT}-{YEAR}-{SEQ}',
+    fiscalYear: settings.fiscalYear || String(new Date().getFullYear()),
+    allowConfidentialAi: Boolean(settings.allowConfidentialAi),
+    defaultRetentionYears: settings.defaultRetentionYears || 10,
+    backupScheduleNotes: settings.backupScheduleNotes || '',
+    defaultMargins: settings.defaultMargins,
+  });
 }
 
 export async function updateUserRoleAdmin(uid: string, role: UserProfile['role'], active = true): Promise<void> {
-  try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'users', uid), { role, active, updatedAt: serverTimestamp() });
-    batch.update(doc(db, 'userDirectory', uid), { role, active, updatedAt: serverTimestamp() });
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
-  }
+  await updateUserRoleApi(uid, role, active);
 }
 
 export async function listDepartments(): Promise<DepartmentRecord[]> {
@@ -738,24 +754,11 @@ export async function listDepartments(): Promise<DepartmentRecord[]> {
 }
 
 export async function saveDepartment(dept: Omit<DepartmentRecord, 'updatedAt'>): Promise<void> {
-  const path = `departments/${dept.id}`;
-  try {
-    await setDoc(doc(db, 'departments', dept.id), {
-      ...dept,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  await saveDepartmentApi(dept);
 }
 
 export async function deleteDepartment(deptId: string): Promise<void> {
-  const path = `departments/${deptId}`;
-  try {
-    await deleteDoc(doc(db, 'departments', deptId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  await deleteDepartmentApi(deptId);
 }
 
 export async function listStamps(): Promise<DigitalStampRecord[]> {
@@ -769,24 +772,11 @@ export async function listStamps(): Promise<DigitalStampRecord[]> {
 }
 
 export async function saveStamp(stamp: Omit<DigitalStampRecord, 'updatedAt'>): Promise<void> {
-  const path = `stamps/${stamp.id}`;
-  try {
-    await setDoc(doc(db, 'stamps', stamp.id), {
-      ...stamp,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  await saveStampApi(stamp);
 }
 
 export async function deleteStamp(stampId: string): Promise<void> {
-  const path = `stamps/${stampId}`;
-  try {
-    await deleteDoc(doc(db, 'stamps', stampId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  await deleteStampApi(stampId);
 }
 
 export async function getWorkflowConfig(): Promise<WorkflowConfigRecord | null> {
@@ -800,13 +790,5 @@ export async function getWorkflowConfig(): Promise<WorkflowConfigRecord | null> 
 }
 
 export async function saveWorkflowConfig(cfg: Omit<WorkflowConfigRecord, 'updatedAt'>): Promise<void> {
-  const path = `workflowConfigs/${cfg.id}`;
-  try {
-    await setDoc(doc(db, 'workflowConfigs', cfg.id), {
-      ...cfg,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  await saveWorkflowConfigApi(cfg);
 }

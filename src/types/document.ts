@@ -16,6 +16,15 @@ export type DocumentPriority = 'normal' | 'urgent' | 'confidential';
 
 export type IntegrityProofType = 'HMAC-SHA256-INTEGRITY-PROOF';
 
+export type VerificationStatus =
+  | 'valid'
+  | 'revoked'
+  | 'superseded'
+  | 'pending'
+  | 'not_officially_issued'
+  | 'integrity_check_failed'
+  | 'not_found';
+
 export interface A4MarginConfig {
   topMm: number;
   rightMm: number;
@@ -81,6 +90,9 @@ export interface OfficialDocument {
   approverName: string;
   signatureHash: string;
   integrityProofType?: IntegrityProofType | '';
+  signingKeyId?: string;
+  latestSignedSnapshotId?: string;
+  latestIssuedSnapshotId?: string;
   signedAt: string;
   signedByUid?: string;
   signedByName?: string;
@@ -90,6 +102,9 @@ export interface OfficialDocument {
   issuedAt?: string;
   revokedAt?: string;
   revocationReason?: string;
+  retentionYears?: number;
+  dueDate?: string;
+  relatedDocumentIds?: string[];
   templateId?: string;
   templateVersion?: number;
   version?: number;
@@ -99,6 +114,37 @@ export interface OfficialDocument {
   aiAssisted: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface ImmutableDocumentSnapshot {
+  id: string;
+  snapshotType: 'signed' | 'issued';
+  documentId: string;
+  docNumber: string;
+  registryCode: string;
+  title: string;
+  titleEn: string;
+  docType: DocumentType;
+  language: DocumentLanguage;
+  department: string;
+  recipient: string;
+  references: string;
+  contentHtml: string;
+  summary: string;
+  version: number;
+  signerUid: string;
+  signerName: string;
+  signedAt: string;
+  signingConsentAt?: string;
+  issuedAt?: string;
+  issuedByUid?: string;
+  issuedByName?: string;
+  signingKeyId: string;
+  contentDigest: string;
+  signatureHash: string;
+  integrityProofType: IntegrityProofType;
+  qrVerifyToken: string;
+  createdAt?: unknown;
 }
 
 export interface DocumentAuditLog {
@@ -152,6 +198,7 @@ export interface DocumentTemplate {
   version?: number;
   published?: boolean;
   archived?: boolean;
+  isSample?: boolean;
   createdBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -167,7 +214,8 @@ export type NotificationEventType =
   | 'rejected'
   | 'registered'
   | 'issued'
-  | 'revoked';
+  | 'revoked'
+  | 'deadline_reminder';
 
 export interface NotificationItem {
   id: string;
@@ -193,6 +241,8 @@ export interface OrgSettings {
   docNumberFormat?: string;
   fiscalYear: string;
   allowConfidentialAi?: boolean;
+  defaultRetentionYears?: number;
+  backupScheduleNotes?: string;
   defaultMargins?: A4MarginConfig;
   updatedBy: string;
   updatedAt?: unknown;
@@ -206,6 +256,43 @@ export interface DepartmentRecord {
   headUid?: string;
   headName?: string;
   active: boolean;
+  updatedAt?: unknown;
+}
+
+export interface DivisionRecord {
+  id: string;
+  code: string;
+  departmentId: string;
+  nameLo: string;
+  nameEn: string;
+  active: boolean;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export interface PositionRecord {
+  id: string;
+  code: string;
+  titleLo: string;
+  titleEn: string;
+  level: 'staff' | 'supervisor' | 'manager' | 'executive';
+  active: boolean;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export interface EmployeeDirectoryRecord {
+  id: string;
+  employeeCode: string;
+  fullNameLo: string;
+  fullNameEn: string;
+  email: string;
+  departmentCode: string;
+  divisionCode?: string;
+  positionTitle: string;
+  defaultRole: UserRole;
+  active: boolean;
+  updatedBy?: string;
   updatedAt?: unknown;
 }
 
@@ -236,6 +323,9 @@ export interface WorkflowConfigRecord {
 
 export interface PublicVerificationRecord {
   token: string;
+  documentId?: string;
+  signedSnapshotId?: string;
+  issuedSnapshotId?: string;
   docNumber: string;
   registryCode: string;
   issuingOrg: string;
@@ -243,10 +333,15 @@ export interface PublicVerificationRecord {
   docType: DocumentType;
   issueDate: string;
   signedAt: string;
-  verificationStatus: 'valid' | 'revoked' | 'pending';
+  verificationStatus: 'valid' | 'revoked' | 'pending' | 'superseded';
   revocationStatus: 'active' | 'revoked';
   revokedAt?: string;
   revocationReason?: string;
+  supersededByToken?: string;
+  signingKeyId?: string;
+  contentDigest?: string;
+  signatureHash?: string;
+  signerUid?: string;
   integrityProofType: IntegrityProofType;
   isConfidential: boolean;
   updatedAt?: unknown;

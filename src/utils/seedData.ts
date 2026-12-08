@@ -22,6 +22,7 @@ export async function seedSampleLhseWorkspace(profile: UserProfile): Promise<voi
       version: 1,
       published: true,
       archived: false,
+      isSample: true,
       createdBy: uid,
     }),
     createTemplate({
@@ -38,6 +39,7 @@ export async function seedSampleLhseWorkspace(profile: UserProfile): Promise<voi
       version: 1,
       published: true,
       archived: false,
+      isSample: true,
       createdBy: uid,
     }),
     createTemplate({
@@ -54,6 +56,7 @@ export async function seedSampleLhseWorkspace(profile: UserProfile): Promise<voi
       version: 1,
       published: true,
       archived: false,
+      isSample: true,
       createdBy: uid,
     }),
   ]);
@@ -101,7 +104,7 @@ export async function seedSampleLhseWorkspace(profile: UserProfile): Promise<voi
       recipient: 'ບັນດາຫົວໜ້າພະແນກ ພາຍໃນ LHSE',
       references: 'ກົດລະບຽບການກຳກັບດູແລພາຍໃນ LHSE ສະບັບປີ 2026',
       contentHtml:
-        '<p><strong>ຮຽນ:</strong> ຄະນະບໍລິຫານ ແລະ ຫົວໜ້າພະແນກທຸກພາກສ່ວນ.</p><p>ກອງປະຊຸມໄດ້ເປັນເອກະພາບປັບປຸງຂັ້ນຕອນການອະນຸມັດເອກະສານທາງການຜ່ານລະບົບດິຈິຕອນ LHSE Smart Document AI V2.0.</p>',
+        '<p><strong>ຮຽນ:</strong> ຄະນະບໍລິຫານ ແລະ ຫົວໜ້າພະແນກທຸກພາກສ່ວນ.</p><p>ກອງປະຊຸມໄດ້ເປັນເອກະພາບປັບປຸງຂັ້ນຕອນການອະນຸມັດເອກະສານທາງການຜ່ານລະບົບດິຈິຕອນ LHSE Smart Document AI V3.0.</p>',
       summary: 'ສະຫຼຸບມະຕິກອງປະຊຸມກ່ຽວກັບການນຳໃຊ້ຂັ້ນຕອນອະນຸມັດເອກະສານດິຈິຕອນພາຍໃນ LHSE.',
       status: 'draft' as const,
       priority: 'normal' as const,
@@ -152,8 +155,8 @@ export async function seedSampleLhseWorkspace(profile: UserProfile): Promise<voi
     {
       id: `doc_lhse_4_${prefix}`,
       docNumber: `DRAFT-IT-${year}-0107`,
-      title: 'ແຈ້ງການຍົກລະດັບຄວາມປອດໄພລະບົບຂໍ້ມູນຂ່າວສານ V2.0',
-      titleEn: 'Information Security Upgrade Notice V2.0',
+      title: 'ແຈ້ງການຍົກລະດັບຄວາມປອດໄພລະບົບຂໍ້ມູນຂ່າວສານ V3.0',
+      titleEn: 'Information Security Upgrade Notice V3.0',
       docType: 'notification' as const,
       language: 'lo' as const,
       department: 'ພະແນກເຕັກໂນໂລຊີຂໍ້ມູນຂ່າວສານ',

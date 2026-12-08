@@ -42,6 +42,7 @@ import {
 } from '../repositories/DocumentRepository';
 import {
   requestAiRefine,
+  requestDocumentSnapshot,
   requestRegisterDocument,
   requestRevokeDocument,
   requestSignHash,
@@ -55,6 +56,7 @@ import {
   type DocumentPriority,
   type DocumentRevision,
   type DocumentType,
+  type ImmutableDocumentSnapshot,
   type OfficialDocument,
   type UserDirectoryEntry,
 } from '../types/document';
@@ -96,8 +98,11 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
   const [complianceNotes, setComplianceNotes] = useState<string[]>([]);
   const [aiWarnings, setAiWarnings] = useState<string[]>(navState?.missingFieldsWarnings || []);
   const [autosaveStatus, setAutosaveStatus] = useState('');
+  const [immutableSnapshot, setImmutableSnapshot] = useState<ImmutableDocumentSnapshot | null>(null);
+  const [snapshotProofVerified, setSnapshotProofVerified] = useState<boolean | undefined>(undefined);
   const dirtyRef = useRef(false);
   const sidePanelRef = useRef<HTMLDivElement>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   // Pending AI Suggestion Diff State (never silently overwrite)
   const [pendingAiSuggestion, setPendingAiSuggestion] = useState<{
@@ -106,6 +111,7 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
     suggestedHtml: string;
     summary?: string;
     complianceNotes?: string[];
+    targetSelection?: string;
   } | null>(null);
 
   const [docData, setDocData] = useState<OfficialDocument>(() => {
@@ -233,6 +239,9 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             issuedAt: remote.issuedAt ?? prev.issuedAt,
             revokedAt: remote.revokedAt ?? prev.revokedAt,
             revocationReason: remote.revocationReason ?? prev.revocationReason,
+            signingKeyId: remote.signingKeyId ?? prev.signingKeyId,
+            latestSignedSnapshotId: remote.latestSignedSnapshotId ?? prev.latestSignedSnapshotId,
+            latestIssuedSnapshotId: remote.latestIssuedSnapshotId ?? prev.latestIssuedSnapshotId,
             updatedAt: remote.updatedAt,
           };
           if (dirtyRef.current) {
@@ -252,6 +261,9 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             summary: remote.summary,
             priority: remote.priority,
             confidentialAiApproved: remote.confidentialAiApproved,
+            dueDate: remote.dueDate,
+            retentionYears: remote.retentionYears,
+            relatedDocumentIds: remote.relatedDocumentIds,
             marginConfig: remote.marginConfig || DEFAULT_A4_MARGINS,
             tags: remote.tags,
             aiAssisted: remote.aiAssisted,
@@ -264,6 +276,30 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
     );
     return unsubscribe;
   }, [authReady, user, isNew, id]);
+
+  // Load & cryptographically verify immutable snapshot for locked/signed/issued documents
+  useEffect(() => {
+    let active = true;
+    if (!authReady || !user || isNew || !id || !isImmutableStatus(docData.status)) {
+      setImmutableSnapshot(null);
+      setSnapshotProofVerified(undefined);
+      return;
+    }
+    requestDocumentSnapshot(id)
+      .then((res) => {
+        if (!active) return;
+        setImmutableSnapshot(res.snapshot);
+        setSnapshotProofVerified(res.proofVerified);
+      })
+      .catch(() => {
+        if (!active) return;
+        setImmutableSnapshot(null);
+        setSnapshotProofVerified(undefined);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authReady, user, isNew, id, docData.status, docData.latestSignedSnapshotId, docData.latestIssuedSnapshotId]);
 
   const isLocked = !isNew && isImmutableStatus(docData.status);
   const canEditContent =
@@ -360,6 +396,9 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             priority: docData.priority,
             confidentialAiApproved: docData.confidentialAiApproved,
             marginConfig: docData.marginConfig,
+            dueDate: docData.dueDate,
+            retentionYears: docData.retentionYears,
+            relatedDocumentIds: docData.relatedDocumentIds,
             tags: docData.tags,
             aiAssisted: docData.aiAssisted,
           },
@@ -386,8 +425,14 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
     }
   };
 
-  const handleAiRefine = async (action: RefineAction) => {
-    if (!docData.contentHtml.trim() || docData.contentHtml === '<p></p>') {
+  const handleAiRefine = async (
+    action: RefineAction,
+    selectedText?: string,
+    customInstruction?: string
+  ) => {
+    const sourceContent =
+      action === 'rewrite_selection' && selectedText ? selectedText : docData.contentHtml;
+    if (!sourceContent.trim() || sourceContent === '<p></p>') {
       await showErrorAlert(
         language === 'lo' ? 'ບໍ່ມີເນື້ອໃນ' : 'Empty Document',
         language === 'lo' ? 'ກະລຸນາພິມເນື້ອໃນກ່ອນໃຊ້ AI' : 'Please write some text before running AI refinement.'
@@ -404,16 +449,23 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
       return;
     }
 
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
     setAiLoading(true);
     try {
-      const result = await requestAiRefine({
-        action,
-        contentHtml: docData.contentHtml,
-        language: docData.language,
-        docType: docData.docType,
-        documentId: isNew ? undefined : docData.id,
-        confidentialAiApproved: docData.confidentialAiApproved,
-      });
+      const result = await requestAiRefine(
+        {
+          action,
+          contentHtml: sourceContent,
+          language: docData.language,
+          docType: docData.docType,
+          documentId: isNew ? undefined : docData.id,
+          customInstruction,
+          confidentialAiApproved: docData.confidentialAiApproved,
+        },
+        { signal: controller.signal }
+      );
 
       if (result.missingFieldsWarnings && result.missingFieldsWarnings.length > 0) {
         setAiWarnings(result.missingFieldsWarnings);
@@ -428,15 +480,22 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
       } else {
         setPendingAiSuggestion({
           action,
-          originalHtml: docData.contentHtml,
+          originalHtml:
+            action === 'rewrite_selection' && selectedText ? `<p>${selectedText}</p>` : docData.contentHtml,
           suggestedHtml: result.contentHtml,
           summary: result.summary,
           complianceNotes: result.complianceNotes,
+          targetSelection: action === 'rewrite_selection' ? selectedText : undefined,
         });
       }
     } catch (error) {
-      await showErrorAlert('AI Error', error instanceof Error ? error.message : 'AI refinement failed');
+      if ((error as Error)?.name === 'AbortError') {
+        await showSuccessToast(language === 'lo' ? 'ຍົກເລີກຄຳຂໍ AI ແລ້ວ' : 'AI request cancelled');
+      } else {
+        await showErrorAlert('AI Error', error instanceof Error ? error.message : 'AI refinement failed');
+      }
     } finally {
+      aiAbortRef.current = null;
       setAiLoading(false);
     }
   };
@@ -444,12 +503,24 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
   const acceptAiSuggestion = () => {
     if (!pendingAiSuggestion) return;
     dirtyRef.current = true;
-    setDocData((prev) => ({
-      ...prev,
-      contentHtml: pendingAiSuggestion.suggestedHtml,
-      summary: pendingAiSuggestion.summary || prev.summary,
-      aiAssisted: true,
-    }));
+    setDocData((prev) => {
+      let nextHtml = pendingAiSuggestion.suggestedHtml;
+      if (pendingAiSuggestion.targetSelection) {
+        const cleanReplacement = pendingAiSuggestion.suggestedHtml
+          .replace(/^<p>/i, '')
+          .replace(/<\/p>$/i, '')
+          .trim();
+        nextHtml = prev.contentHtml.includes(pendingAiSuggestion.targetSelection)
+          ? prev.contentHtml.replace(pendingAiSuggestion.targetSelection, cleanReplacement)
+          : `${prev.contentHtml}\n${pendingAiSuggestion.suggestedHtml}`;
+      }
+      return {
+        ...prev,
+        contentHtml: nextHtml,
+        summary: pendingAiSuggestion.summary || prev.summary,
+        aiAssisted: true,
+      };
+    });
     if (pendingAiSuggestion.complianceNotes?.length) {
       setComplianceNotes(pendingAiSuggestion.complianceNotes);
     }
@@ -495,18 +566,21 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
     }
 
     setSaving(true);
+    const idempotencyKey = `${docData.id}_${nextStatus}_v${docData.version || 1}`;
     try {
       if (nextStatus === 'signed') {
         await requestSignHash({
           documentId: docData.id,
           consentConfirmed: true,
           expectedVersion: docData.version || 1,
+          idempotencyKey,
         });
       } else if (nextStatus === 'registered' || nextStatus === 'issued') {
         await requestRegisterDocument({
           documentId: docData.id,
           issueImmediately: nextStatus === 'issued',
           expectedVersion: docData.version || 1,
+          idempotencyKey,
         });
       } else if (nextStatus === 'revoked') {
         await requestRevokeDocument({
@@ -689,7 +763,7 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
 
           <button
             type="button"
-            onClick={() => exportDocumentToDocx(docData, docData.marginConfig)}
+            onClick={() => exportDocumentToDocx(docData, docData.marginConfig, immutableSnapshot)}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800"
           >
             <Download className="w-3.5 h-3.5" />
@@ -698,6 +772,11 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
 
           <button
             type="button"
+            title={
+              language === 'lo'
+                ? 'ເປີດໜ້າຕ່າງພິມຂອງ Browser ເພື່ອບັນທຶກເປັນ PDF ມາດຕະຖານ A4'
+                : 'Opens browser Print dialog to Save as PDF (A4 layout)'
+            }
             onClick={() => {
               setViewMode('preview');
               setTimeout(() => window.print(), 180);
@@ -707,6 +786,17 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
             <Printer className="w-3.5 h-3.5" />
             <span>{t.actions.printPdf}</span>
           </button>
+
+          {aiLoading && (
+            <button
+              type="button"
+              onClick={() => aiAbortRef.current?.abort()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-red-50 text-red-700 border border-red-200"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>{language === 'lo' ? 'ຢຸດ AI' : 'Cancel AI'}</span>
+            </button>
+          )}
 
           {!isNew && (
             <button
@@ -854,8 +944,18 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
                     />
                   </label>
                 ))}
+                <span className="ml-auto text-[11px] text-gray-500 dark:text-gray-400">
+                  {language === 'lo'
+                    ? 'ການສົ່ງອອກ PDF ໃຊ້ໜ້າຕ່າງພິມຂອງ Browser (Save as PDF)'
+                    : 'PDF export uses browser Print → Save as PDF over A4 layout'}
+                </span>
               </div>
-              <A4DocumentPreview document={docData} margins={docData.marginConfig} />
+              <A4DocumentPreview
+                document={docData}
+                margins={docData.marginConfig}
+                immutableSnapshot={immutableSnapshot}
+                snapshotProofVerified={snapshotProofVerified}
+              />
             </div>
           ) : (
             <div className="space-y-4">
@@ -1005,6 +1105,63 @@ export function DocumentEditorPage({ onRefresh }: DocumentEditorPageProps) {
                         </option>
                       ))}
                     </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
+                      {language === 'lo' ? 'ກຳນົດເວລາຕອບ/ສຳເລັດ' : 'Due Date (Optional)'}
+                    </label>
+                    <input
+                      type="date"
+                      disabled={!canEditContent}
+                      value={docData.dueDate || ''}
+                      onChange={(e) => {
+                        dirtyRef.current = true;
+                        setDocData({ ...docData, dueDate: e.target.value });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
+                      {language === 'lo' ? 'ອາຍຸເກັບມ້ຽນ (ປີ)' : 'Retention Period (Years)'}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={99}
+                      disabled={!canEditContent}
+                      value={docData.retentionYears || 10}
+                      onChange={(e) => {
+                        dirtyRef.current = true;
+                        setDocData({ ...docData, retentionYears: Number(e.target.value) || 10 });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-tabular bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 disabled:opacity-60"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
+                      {language === 'lo' ? 'ເອກະສານກ່ຽວຂ້ອງ (IDs)' : 'Related Document IDs'}
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!canEditContent}
+                      value={(docData.relatedDocumentIds || []).join(', ')}
+                      onChange={(e) => {
+                        dirtyRef.current = true;
+                        setDocData({
+                          ...docData,
+                          relatedDocumentIds: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        });
+                      }}
+                      placeholder="doc_..., LHSE-..."
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-[#F4F7F5] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 disabled:opacity-60"
+                    />
                   </div>
                 </div>
 

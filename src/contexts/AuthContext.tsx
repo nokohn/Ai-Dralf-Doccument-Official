@@ -7,7 +7,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../lib/firebase';
-import type { UserProfile } from '../types/document';
+import type { UserProfile, UserRole } from '../types/document';
 import { useTheme } from './ThemeContext';
 
 interface AuthContextValue {
@@ -33,6 +33,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [signingIn, setSigningIn] = useState(false);
   const { setLanguage, setThemeMode, setAccentColor } = useTheme();
 
+  const resolveServerSessionRole = async (firebaseUser: User): Promise<UserRole | null> => {
+    try {
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch('/api/auth/session', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { role?: UserRole };
+      return data.role || null;
+    } catch {
+      return null;
+    }
+  };
+
   const ensureUserProfile = async (firebaseUser: User): Promise<UserProfile> => {
     const userRef = doc(db, 'users', firebaseUser.uid);
     const dirRef = doc(db, 'userDirectory', firebaseUser.uid);
@@ -43,29 +57,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setLanguage(existing.preferredLanguage || 'lo');
         setThemeMode(existing.themeMode || 'light');
         if (existing.accentColor) setAccentColor(existing.accentColor);
+        const serverRole = await resolveServerSessionRole(firebaseUser);
+        if (serverRole && serverRole !== existing.role) {
+          return { ...existing, role: serverRole };
+        }
         return existing;
       }
 
-      const isBootstrapAdmin = firebaseUser.email === 'nokohn@gmail.com' && firebaseUser.emailVerified;
-      const defaultRole: UserProfile['role'] = isBootstrapAdmin ? 'admin' : 'staff';
-      const displayName = (firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'LHSE Officer').slice(0, 120);
-      const department = isBootstrapAdmin
-        ? 'ຫ້ອງການບໍລິຫານ ແລະ ການເງິນ'
-        : 'ພະແນກການລົງທຶນ ແລະ ໂຄງການພະລັງງານ';
-      const position = isBootstrapAdmin ? 'System Administrator / Director' : 'Document Officer';
+      const displayName = (
+        firebaseUser.displayName ||
+        firebaseUser.email?.split('@')[0] ||
+        'LHSE Officer'
+      ).slice(0, 120);
+      const department = 'ພະແນກການລົງທຶນ ແລະ ໂຄງການພະລັງງານ';
+      const position = 'Document Officer';
       const photoUrl = firebaseUser.photoURL || '/src/assets/images/avatar_officer_1796628508784.jpg';
 
+      // Always register new client profiles with least-privilege 'staff' role;
+      // server BOOTSTRAP_ADMIN_EMAILS or existing admins/{uid} governs admin elevation.
       const newProfile: Record<string, unknown> = {
         uid: firebaseUser.uid,
         email: firebaseUser.email || `${firebaseUser.uid}@lhse.la`,
         displayName,
-        role: defaultRole,
+        role: 'staff',
         department,
         position,
         preferredLanguage: 'lo',
         themeMode: 'light',
         accentColor: '#087C60',
         photoUrl: photoUrl.slice(0, 500),
+        active: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -74,23 +95,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await setDoc(dirRef, {
         uid: firebaseUser.uid,
         displayName,
-        role: defaultRole,
+        role: 'staff',
         department,
         position,
+        active: true,
         updatedAt: serverTimestamp(),
       });
+
+      const resolvedRole = (await resolveServerSessionRole(firebaseUser)) || 'staff';
 
       return {
         uid: firebaseUser.uid,
         email: String(newProfile.email),
         displayName,
-        role: defaultRole,
+        role: resolvedRole,
         department,
         position,
         preferredLanguage: 'lo',
         themeMode: 'light',
         accentColor: '#087C60',
         photoUrl: String(newProfile.photoUrl),
+        active: true,
       };
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `users/${firebaseUser.uid}`);

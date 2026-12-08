@@ -70,6 +70,11 @@ export function ReportsPage({ documents }: { documents: OfficialDocument[] }) {
 
     let turnaroundSumHours = 0;
     let turnaroundCount = 0;
+    let retentionSum = 0;
+    let overdueCount = 0;
+    const now = Date.now();
+    const terminalStatuses = new Set(['signed', 'registered', 'issued', 'archived', 'revoked', 'rejected']);
+
     filtered.forEach((d) => {
       const start = toDateObj(d.createdAt);
       const end = toDateObj(d.signedAt) || toDateObj(d.issuedAt);
@@ -77,11 +82,17 @@ export function ReportsPage({ documents }: { documents: OfficialDocument[] }) {
         turnaroundSumHours += (end.getTime() - start.getTime()) / (1000 * 60 * 60);
         turnaroundCount += 1;
       }
+      retentionSum += Number(d.retentionYears || 10);
+      if (d.dueDate && !terminalStatuses.has(d.status)) {
+        const dueMs = new Date(`${d.dueDate}T23:59:59`).getTime();
+        if (!Number.isNaN(dueMs) && dueMs < now) overdueCount += 1;
+      }
     });
     const avgTurnaroundHours =
       turnaroundCount > 0 ? (turnaroundSumHours / turnaroundCount).toFixed(1) : '—';
+    const avgRetentionYears = total > 0 ? (retentionSum / total).toFixed(1) : '—';
 
-    return { total, issuedOrRegistered, aiCount, aiRate, avgTurnaroundHours };
+    return { total, issuedOrRegistered, aiCount, aiRate, avgTurnaroundHours, avgRetentionYears, overdueCount };
   }, [filtered]);
 
   const monthlyData = useMemo(() => {
@@ -131,6 +142,8 @@ export function ReportsPage({ documents }: { documents: OfficialDocument[] }) {
       'Department',
       'Status',
       'Priority',
+      'RetentionYears',
+      'DueDate',
       'Owner',
       'AIAssisted',
       'SignedAt',
@@ -146,6 +159,8 @@ export function ReportsPage({ documents }: { documents: OfficialDocument[] }) {
       d.department,
       t.statuses[d.status] || d.status,
       d.priority,
+      String(d.retentionYears || 10),
+      d.dueDate || '',
       d.ownerName,
       d.aiAssisted ? 'Yes' : 'No',
       d.signedAt || '',
@@ -171,8 +186,8 @@ export function ReportsPage({ documents }: { documents: OfficialDocument[] }) {
           <h2 className="text-xl font-bold text-gray-900 dark:text-white">{t.nav.reports}</h2>
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
             {language === 'lo'
-              ? 'ວິເຄາະສະຖິຕິເອກະສານຈາກຖານຂໍ້ມູນຈິງ ພ້ອມສົ່ງອອກລາຍງານ CSV / Print'
-              : 'Live operational analytics computed from Firestore records with CSV & print export'}
+              ? 'ວິເຄາະສະຖິຕິເອກະສານຈາກຖານຂໍ້ມູນຈິງ · CSV (UTF-8 BOM ສຳລັບພາສາລາວ) ແລະ Browser Print-to-PDF'
+              : 'Live operational analytics from Firestore · CSV (UTF-8 BOM for Lao script) & Browser Print-to-PDF'}
           </p>
         </div>
 
@@ -275,7 +290,7 @@ export function ReportsPage({ documents }: { documents: OfficialDocument[] }) {
       </div>
 
       {/* Live Metrics Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
         <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-4">
           <p className="text-xs text-gray-500 dark:text-gray-400">{t.dashboard.totalDocs}</p>
           <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1 tabular-nums">
@@ -305,6 +320,17 @@ export function ReportsPage({ documents }: { documents: OfficialDocument[] }) {
           </p>
           <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1 tabular-nums">
             {metrics.avgTurnaroundHours}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-[#1F2937] border border-gray-200 dark:border-gray-800 rounded-2xl p-4">
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            {language === 'lo' ? 'ອາຍຸເກັບຮັກສາສະເລ່ຍ / ກາຍກຳນົດ' : 'Avg Retention / Overdue'}
+          </p>
+          <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1 tabular-nums">
+            {metrics.avgRetentionYears}y{' '}
+            <span className={`text-sm font-semibold ${metrics.overdueCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-400'}`}>
+              ({metrics.overdueCount} {language === 'lo' ? 'ກາຍກຳນົດ' : 'overdue'})
+            </span>
           </p>
         </div>
       </div>

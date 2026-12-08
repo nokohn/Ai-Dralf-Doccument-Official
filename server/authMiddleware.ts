@@ -27,7 +27,17 @@ interface CertCache {
 
 let certCache: CertCache | null = null;
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'nokohn@gmail.com';
+export function getBootstrapAdminEmails(env: NodeJS.ProcessEnv = process.env): string[] {
+  return (env.BOOTSTRAP_ADMIN_EMAILS || '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function isBootstrapAdminEmail(email: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!email) return false;
+  return getBootstrapAdminEmails(env).includes(email.trim().toLowerCase());
+}
 
 function getFirebaseProjectId(): string {
   try {
@@ -143,15 +153,35 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<Authentica
   };
 }
 
-export async function resolveUserRole(uid: string, email: string, idToken: string): Promise<'staff' | 'reviewer' | 'executive' | 'admin'> {
-  if (email === BOOTSTRAPPED_ADMIN_EMAIL) {
+export async function resolveUserRole(
+  uid: string,
+  email: string,
+  idToken: string
+): Promise<'staff' | 'reviewer' | 'executive' | 'admin'> {
+  const [adminDoc, userDoc] = await Promise.all([
+    getFirestoreDocRest<{ role?: string }>(`admins/${uid}`, idToken).catch(() => null),
+    getFirestoreDocRest<{ role?: string; active?: boolean }>(`users/${uid}`, idToken).catch(() => null),
+  ]);
+
+  if (userDoc?.data?.active === false) {
+    const err = new Error('User account is suspended by LHSE administrator.');
+    (err as Error & { statusCode?: number }).statusCode = 403;
+    throw err;
+  }
+
+  if (adminDoc) {
     return 'admin';
   }
-  const userDoc = await getFirestoreDocRest<{ role?: string }>(`users/${uid}`, idToken);
+
   const role = userDoc?.data?.role;
   if (role === 'admin' || role === 'executive' || role === 'reviewer' || role === 'staff') {
     return role;
   }
+
+  if (isBootstrapAdminEmail(email)) {
+    return 'admin';
+  }
+
   return 'staff';
 }
 

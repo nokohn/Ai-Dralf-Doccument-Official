@@ -16,7 +16,7 @@ export const TRANSLATIONS = {
     appName: 'LHSE Smart Document AI',
     orgFull: 'ບໍລິສັດ ລັດວິສາຫະກິດ ຖືຮຸ້ນລາວ (LHSE)',
     orgLocation: 'ນະຄອນຫຼວງວຽງຈັນ, ສປປ ລາວ',
-    tagline: 'ລະບົບຮ່າງ ແລະ ຄຸ້ມຄອງເອກະສານທາງການອັດສະລິຍະດ້ວຍ Gemini AI V2.0',
+    tagline: 'ລະບົບຮ່າງ ແລະ ຄຸ້ມຄອງເອກະສານທາງການອັດສະລິຍະດ້ວຍ Gemini AI V3.0',
     nav: {
       home: 'ໜ້າຫຼັກ',
       documents: 'ເອກະສານ',
@@ -59,7 +59,7 @@ export const TRANSLATIONS = {
       markAllRead: 'ໝາຍວ່າອ່ານແລ້ວທັງໝົດ',
     },
     dashboard: {
-      welcome: 'ຍິນດີຕ້ອນຮັບສູ່ລະບົບຄຸ້ມຄອງເອກະສານ LHSE V2.0',
+      welcome: 'ຍິນດີຕ້ອນຮັບສູ່ລະບົບຄຸ້ມຄອງເອກະສານ LHSE V3.0',
       totalDocs: 'ເອກະສານທັງໝົດ',
       pendingApproval: 'ລໍຖ້າດຳເນີນການ',
       registeredDocs: 'ລົງທະບຽນ / ອອກແລ້ວ',
@@ -92,7 +92,7 @@ export const TRANSLATIONS = {
       confidential: 'ລັບ',
     } as Record<DocumentPriority, string>,
     aiStudio: {
-      title: 'Gemini AI Drafting Studio V2',
+      title: 'Gemini AI Drafting Studio V3',
       subtitle: 'ປ້ອນໃຈຄວາມສຳຄັນ ເພື່ອໃຫ້ AI ຮ່າງເອກະສານທາງການ 21 ປະເພດ ຕາມມາດຕະຖານ ສປປ ລາວ',
       subjectLabel: 'ເລື່ອງ / ຫົວຂໍ້ເອກະສານ',
       recipientLabel: 'ຮຽນ (ຜູ້ຮັບ)',
@@ -129,7 +129,7 @@ export const TRANSLATIONS = {
     appName: 'LHSE Smart Document AI',
     orgFull: 'Lao Holding State Enterprise (LHSE)',
     orgLocation: 'Vientiane Capital, Lao PDR',
-    tagline: 'Enterprise AI-Powered Official Document Drafting & Management System V2.0',
+    tagline: 'Enterprise AI-Powered Official Document Drafting & Management System V3.0',
     nav: {
       home: 'Home',
       documents: 'Documents',
@@ -172,7 +172,7 @@ export const TRANSLATIONS = {
       markAllRead: 'Mark All Read',
     },
     dashboard: {
-      welcome: 'Welcome to LHSE Document Workspace V2.0',
+      welcome: 'Welcome to LHSE Document Workspace V3.0',
       totalDocs: 'Total Documents',
       pendingApproval: 'In Workflow',
       registeredDocs: 'Registered / Issued',
@@ -205,7 +205,7 @@ export const TRANSLATIONS = {
       confidential: 'Confidential',
     } as Record<DocumentPriority, string>,
     aiStudio: {
-      title: 'Gemini AI Drafting Studio V2',
+      title: 'Gemini AI Drafting Studio V3',
       subtitle: 'Draft across 21 official Lao PDR document types with anti-fabrication guardrails',
       subjectLabel: 'Document Subject / Title',
       recipientLabel: 'Recipient (To)',

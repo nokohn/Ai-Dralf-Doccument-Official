@@ -16,7 +16,12 @@ import {
   WidthType,
 } from 'docx';
 import { formatDateVientiane } from '../i18n/translations';
-import { DEFAULT_A4_MARGINS, type A4MarginConfig, type OfficialDocument } from '../types/document';
+import {
+  DEFAULT_A4_MARGINS,
+  type A4MarginConfig,
+  type ImmutableDocumentSnapshot,
+  type OfficialDocument,
+} from '../types/document';
 
 const MM_TO_TWIPS = 56.692913;
 const A4_WIDTH_TWIPS = 11906;
@@ -353,9 +358,34 @@ export function convertHtmlToDocxBlocks(html: string): DocxBodyElement[] {
 }
 
 export async function buildOfficialDocxDocument(
-  docItem: OfficialDocument,
-  customMargins?: A4MarginConfig
+  rawDocItem: OfficialDocument,
+  customMargins?: A4MarginConfig,
+  immutableSnapshot?: ImmutableDocumentSnapshot | null
 ): Promise<Document> {
+  const docItem: OfficialDocument =
+    immutableSnapshot &&
+    (['signed', 'registered', 'issued', 'archived', 'revoked'] as readonly string[]).includes(
+      rawDocItem.status
+    )
+      ? {
+          ...rawDocItem,
+          title: immutableSnapshot.title || rawDocItem.title,
+          titleEn: immutableSnapshot.titleEn || rawDocItem.titleEn,
+          department: immutableSnapshot.department || rawDocItem.department,
+          recipient: immutableSnapshot.recipient ?? rawDocItem.recipient,
+          references: immutableSnapshot.references ?? rawDocItem.references,
+          contentHtml: immutableSnapshot.contentHtml || rawDocItem.contentHtml,
+          docNumber: immutableSnapshot.docNumber || rawDocItem.docNumber,
+          registryCode: immutableSnapshot.registryCode || rawDocItem.registryCode,
+          signedAt: immutableSnapshot.signedAt || rawDocItem.signedAt,
+          signedByName: immutableSnapshot.signerName || rawDocItem.signedByName,
+          signatureHash: immutableSnapshot.signatureHash || rawDocItem.signatureHash,
+          qrVerifyToken: immutableSnapshot.qrVerifyToken || rawDocItem.qrVerifyToken,
+          signingKeyId: immutableSnapshot.signingKeyId || rawDocItem.signingKeyId,
+          version: immutableSnapshot.version || rawDocItem.version,
+        }
+      : rawDocItem;
+
   const margins = customMargins || docItem.marginConfig || DEFAULT_A4_MARGINS;
   const dateStr = formatDateVientiane(docItem.createdAt);
   const bodyBlocks = convertHtmlToDocxBlocks(docItem.contentHtml);
@@ -469,7 +499,7 @@ export async function buildOfficialDocxDocument(
         alignment: AlignmentType.RIGHT,
         children: [
           new TextRun({
-            text: `HMAC-SHA256 Integrity Proof | Token: ${docItem.qrVerifyToken} | Digest: ${docItem.signatureHash.slice(0, 34)}...`,
+            text: `HMAC-SHA256 Proof (${docItem.signingKeyId || 'k1'}) | Token: ${docItem.qrVerifyToken} | Digest: ${docItem.signatureHash.slice(0, 34)}...`,
             size: 16,
             font: 'Courier New',
           }),
@@ -524,11 +554,18 @@ export async function buildOfficialDocxDocument(
 
 export async function exportDocumentToDocx(
   docItem: OfficialDocument,
-  customMargins?: A4MarginConfig
+  customMargins?: A4MarginConfig,
+  immutableSnapshot?: ImmutableDocumentSnapshot | null
 ): Promise<void> {
-  const wordDoc = await buildOfficialDocxDocument(docItem, customMargins);
+  const wordDoc = await buildOfficialDocxDocument(docItem, customMargins, immutableSnapshot);
   const blob = await Packer.toBlob(wordDoc);
-  const safeFile = (docItem.registryCode || docItem.docNumber || docItem.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeFile = (
+    immutableSnapshot?.registryCode ||
+    docItem.registryCode ||
+    immutableSnapshot?.docNumber ||
+    docItem.docNumber ||
+    docItem.id
+  ).replace(/[^a-zA-Z0-9_-]/g, '_');
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

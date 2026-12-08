@@ -200,6 +200,16 @@ html[lang="en"] {
     border: none;
   }
 
+  #lhse-a4-print-area table {
+    page-break-inside: auto;
+  }
+
+  #lhse-a4-print-area tr,
+  #lhse-a4-print-area .lhse-signature-block {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
   .no-print {
     display: none !important;
   }

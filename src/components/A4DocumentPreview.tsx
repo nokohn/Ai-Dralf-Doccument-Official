@@ -1,17 +1,56 @@
 import DOMPurify from 'dompurify';
+import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { VERIFIABLE_STATUSES } from '../config/workflowMatrix';
 import { formatDateVientiane } from '../i18n/translations';
-import { DEFAULT_A4_MARGINS, type A4MarginConfig, type OfficialDocument } from '../types/document';
+import {
+  DEFAULT_A4_MARGINS,
+  type A4MarginConfig,
+  type ImmutableDocumentSnapshot,
+  type OfficialDocument,
+} from '../types/document';
 
 interface A4DocumentPreviewProps {
   document: OfficialDocument;
   margins?: A4MarginConfig;
+  immutableSnapshot?: ImmutableDocumentSnapshot | null;
+  snapshotProofVerified?: boolean;
 }
 
-export function A4DocumentPreview({ document: docItem, margins }: A4DocumentPreviewProps) {
+export function A4DocumentPreview({
+  document: docItem,
+  margins,
+  immutableSnapshot,
+  snapshotProofVerified,
+}: A4DocumentPreviewProps) {
   const activeMargins = margins || docItem.marginConfig || DEFAULT_A4_MARGINS;
-  const cleanHtml = DOMPurify.sanitize(docItem.contentHtml, {
+  const lockedRecord =
+    immutableSnapshot &&
+    (['signed', 'registered', 'issued', 'archived', 'revoked'] as readonly string[]).includes(
+      docItem.status
+    )
+      ? immutableSnapshot
+      : null;
+
+  const effectiveTitle = lockedRecord?.title || docItem.title;
+  const effectiveTitleEn = lockedRecord?.titleEn || docItem.titleEn;
+  const effectiveDepartment = lockedRecord?.department || docItem.department;
+  const effectiveRecipient = lockedRecord?.recipient ?? docItem.recipient;
+  const effectiveReferences = lockedRecord?.references ?? docItem.references;
+  const effectiveContentHtml = lockedRecord?.contentHtml || docItem.contentHtml;
+  const effectiveDocRef =
+    lockedRecord?.registryCode ||
+    docItem.registryCode ||
+    lockedRecord?.docNumber ||
+    docItem.docNumber;
+  const effectiveSignedAt = lockedRecord?.signedAt || docItem.signedAt;
+  const effectiveSignedBy = lockedRecord?.signerName || docItem.signedByName || docItem.approverName;
+  const effectiveSigHash = lockedRecord?.signatureHash || docItem.signatureHash;
+  const effectiveVerifyToken = lockedRecord?.qrVerifyToken || docItem.qrVerifyToken;
+  const effectiveVersion = lockedRecord?.version || docItem.version || 1;
+  const effectiveKeyId = lockedRecord?.signingKeyId || docItem.signingKeyId;
+
+  const cleanHtml = DOMPurify.sanitize(effectiveContentHtml, {
     ALLOWED_TAGS: [
       'p', 'br', 'strong', 'b', 'em', 'i', 'u', 'h1', 'h2', 'h3', 'h4',
       'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
@@ -23,10 +62,10 @@ export function A4DocumentPreview({ document: docItem, margins }: A4DocumentPrev
 
   const dateDisplay = formatDateVientiane(docItem.createdAt);
   const canVerifyPublicly =
-    Boolean(docItem.qrVerifyToken) &&
+    Boolean(effectiveVerifyToken) &&
     (VERIFIABLE_STATUSES as readonly string[]).includes(docItem.status);
   const verifyUrl = canVerifyPublicly
-    ? `${window.location.origin}/verify/${encodeURIComponent(docItem.qrVerifyToken)}`
+    ? `${window.location.origin}/verify/${encodeURIComponent(effectiveVerifyToken)}`
     : '';
   const isDraftWatermark = !(
     ['signed', 'registered', 'issued', 'archived'] as readonly string[]
@@ -95,14 +134,14 @@ export function A4DocumentPreview({ document: docItem, margins }: A4DocumentPrev
                 Lao Holding State Enterprise
               </p>
               <p className="text-xs text-gray-700 mt-0.5">
-                {docItem.department}
+                {effectiveDepartment}
               </p>
             </div>
           </div>
 
           <div className="sm:text-right text-xs md:text-sm space-y-1">
             <p className="font-tabular font-semibold">
-              ເລກທີ / Ref: {docItem.registryCode || docItem.docNumber}
+              ເລກທີ / Ref: {effectiveDocRef}
             </p>
             <p>
               ນະຄອນຫຼວງວຽງຈັນ, ວັນທີ {dateDisplay}
@@ -118,21 +157,21 @@ export function A4DocumentPreview({ document: docItem, margins }: A4DocumentPrev
         {/* Document Subject, Recipient & References */}
         <div className="mb-5 space-y-2">
           <h2 className="text-base md:text-lg font-bold text-gray-900 leading-relaxed">
-            {docItem.title}
+            {effectiveTitle}
           </h2>
-          {docItem.titleEn && docItem.titleEn !== docItem.title && (
+          {effectiveTitleEn && effectiveTitleEn !== effectiveTitle && (
             <p className="text-xs md:text-sm text-gray-600">
-              {docItem.titleEn}
+              {effectiveTitleEn}
             </p>
           )}
-          {docItem.recipient && (
+          {effectiveRecipient && (
             <p className="text-sm pt-1">
-              <span className="font-bold">ຮຽນ / To:</span> {docItem.recipient}
+              <span className="font-bold">ຮຽນ / To:</span> {effectiveRecipient}
             </p>
           )}
-          {docItem.references && (
+          {effectiveReferences && (
             <p className="text-xs text-gray-700">
-              <span className="font-bold">ອີງຕາມ / Ref:</span> {docItem.references}
+              <span className="font-bold">ອີງຕາມ / Ref:</span> {effectiveReferences}
             </p>
           )}
         </div>
@@ -145,7 +184,7 @@ export function A4DocumentPreview({ document: docItem, margins }: A4DocumentPrev
       </div>
 
       {/* Official Signature, Stamp & QR Verification Footer */}
-      <div className="relative z-10 mt-12 pt-6 border-t border-gray-200 space-y-4">
+      <div className="lhse-signature-block relative z-10 mt-12 pt-6 border-t border-gray-200 space-y-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-6">
           <div className="flex items-center gap-3">
             {canVerifyPublicly ? (
@@ -158,15 +197,27 @@ export function A4DocumentPreview({ document: docItem, margins }: A4DocumentPrev
               </div>
             )}
             <div className="text-[11px] text-gray-600 space-y-0.5">
-              <p className="font-semibold text-gray-800">
-                LHSE Integrity Verification
-              </p>
+              <div className="flex items-center gap-1.5 font-semibold text-gray-800">
+                <span>LHSE Integrity Verification</span>
+                {lockedRecord && snapshotProofVerified === true && (
+                  <span className="inline-flex items-center gap-0.5 text-[10px] text-[#087C60]">
+                    <ShieldCheck className="w-3 h-3" />
+                    Snapshot Verified
+                  </span>
+                )}
+                {lockedRecord && snapshotProofVerified === false && (
+                  <span className="inline-flex items-center gap-0.5 text-[10px] text-red-600">
+                    <ShieldAlert className="w-3 h-3" />
+                    Snapshot Mismatch
+                  </span>
+                )}
+              </div>
               <p className="font-tabular">
-                Token: {canVerifyPublicly ? docItem.qrVerifyToken : 'PENDING-ISSUANCE'}
+                Token: {canVerifyPublicly ? effectiveVerifyToken : 'PENDING-ISSUANCE'}
               </p>
-              {docItem.signatureHash && (
+              {effectiveSigHash && (
                 <p className="font-tabular">
-                  HMAC Proof: {docItem.signatureHash.slice(0, 26)}...
+                  HMAC Proof ({effectiveKeyId || 'k1'}): {effectiveSigHash.slice(0, 22)}...
                 </p>
               )}
               {isRevoked && (
@@ -178,22 +229,21 @@ export function A4DocumentPreview({ document: docItem, margins }: A4DocumentPrev
           </div>
 
           <div className="flex items-end gap-4">
-            {/* Digital Stamp Placeholder / Seal */}
             {(['signed', 'registered', 'issued', 'archived'] as readonly string[]).includes(docItem.status) && (
               <div className="w-20 h-20 rounded-full border-2 border-[#087C60]/50 flex flex-col items-center justify-center text-center p-1 text-[9px] font-bold text-[#087C60]">
                 <span>LHSE SEAL</span>
-                <span className="font-tabular text-[8px]">{docItem.registryCode || 'VERIFIED'}</span>
+                <span className="font-tabular text-[8px]">{lockedRecord?.registryCode || docItem.registryCode || 'VERIFIED'}</span>
               </div>
             )}
 
             <div className="sm:text-center min-w-[190px]">
               <p className="text-xs font-bold text-gray-900">
-                {docItem.approverName ? 'ຜູ້ອະນຸມັດ / Authorized Signatory' : 'ຜູ້ຮ່າງເອກະສານ / Prepared By'}
+                {effectiveSignedBy ? 'ຜູ້ອະນຸມັດ / Authorized Signatory' : 'ຜູ້ຮ່າງເອກະສານ / Prepared By'}
               </p>
               <div className="h-12 flex items-center justify-center my-1">
-                {docItem.signatureHash ? (
+                {effectiveSigHash ? (
                   <span className="text-[11px] font-semibold text-[#087C60] border border-[#087C60]/40 px-2.5 py-1 rounded-lg">
-                    HMAC Proof · {docItem.signedAt}
+                    HMAC Proof · {effectiveSignedAt}
                   </span>
                 ) : (
                   <span className="text-xs text-gray-400 italic">
@@ -202,15 +252,19 @@ export function A4DocumentPreview({ document: docItem, margins }: A4DocumentPrev
                 )}
               </div>
               <p className="text-sm font-bold text-gray-900">
-                {docItem.signedByName || docItem.approverName || docItem.ownerName}
+                {effectiveSignedBy || docItem.ownerName}
               </p>
             </div>
           </div>
         </div>
 
         <div className="flex items-center justify-between text-[10px] text-gray-400 pt-2 border-t border-gray-100">
-          <span>LHSE Smart Document AI V2.0 · {docItem.integrityProofType || 'HMAC-SHA256-INTEGRITY-PROOF'}</span>
-          <span className="font-tabular">v{docItem.version || 1} · Page 1</span>
+          <span>
+            LHSE Smart Document AI V3.0 · {docItem.integrityProofType || 'HMAC-SHA256-INTEGRITY-PROOF'}
+          </span>
+          <span className="font-tabular">
+            v{effectiveVersion} {lockedRecord ? `· Snapshot ${lockedRecord.id.slice(0, 12)}` : ''}
+          </span>
         </div>
       </div>
     </div>
